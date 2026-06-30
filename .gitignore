@@ -10,3 +10,6 @@ Intentful.app/
 
 # Local Claude Code overrides
 .claude/settings.local.json
+
+# Generated snapshot artifacts — regenerate with `swift run intentful-snapshot <dir>`
+scratch-shots/
