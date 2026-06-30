@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>not this session</title>
+<style>
+  /* Approximates the pine·coral brand + the app's breathing Orb (ADR-0007).
+     Design follows the science: the off-ramp is the hero, copy stays minimal,
+     the breathing pause is the evidence-based delay (science/03, science/09). */
+  :root { --pine:#1f3d34; --pine-soft:#3a5a4f; --paper:#f4f1ea; --coral:#ef6f53; --muted:#9aa39d; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(120% 120% at 50% 0%, #fbf9f4 0%, var(--paper) 60%);
+    color: var(--pine);
+    font: 400 17px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 32rem; padding: 2.5rem; text-align: center; }
+  .orb {
+    width: 120px; height: 120px; border-radius: 50%; margin: 0 auto 2.6rem;
+    background: radial-gradient(circle at 38% 32%, #ff9d83, var(--coral) 70%);
+    box-shadow: 0 16px 54px rgba(239,111,83,.34);
+    animation: breathe 5s ease-in-out infinite;
+  }
+  @keyframes breathe {
+    0%, 100% { transform: scale(1);    box-shadow: 0 14px 48px rgba(239,111,83,.30); }
+    50%      { transform: scale(1.06); box-shadow: 0 26px 78px rgba(239,111,83,.52); }
+  }
+  .host { font-weight: 600; font-size: 1.55rem; letter-spacing: -.01em; }
+  .status { margin: .3rem 0 2.1rem; color: var(--pine-soft); }
+  .back {
+    font: inherit; font-weight: 500; color: var(--paper); background: var(--pine);
+    border: 0; border-radius: 999px; padding: .8rem 1.6rem; cursor: pointer;
+    max-width: 28rem; transition: transform 120ms ease, background 120ms ease;
+  }
+  .back:hover { background: var(--pine-soft); transform: translateY(-1px); }
+  .back:active { transform: translateY(0); }
+  .open {
+    display: block; margin: 1.3rem auto 0; background: none; border: 0; color: var(--muted);
+    font: inherit; font-size: .92rem; cursor: pointer;
+    text-decoration: underline; text-underline-offset: 3px;
+  }
+  .open:hover { color: var(--pine-soft); }
+  @media (prefers-reduced-motion: reduce) {
+    .orb { animation: none; } .back { transition: none; }
+  }
+</style>
+</head>
+<body>
+  <main>
+    <div class="orb"></div>
+    <div class="host" id="host">this one</div>
+    <div class="status">not this session</div>
+    <button class="back" id="back">← back to your work</button>
+    <button class="open" id="open">open anyway</button>
+  </main>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const host = (params.get("host") || "").trim();
+    const intent = (params.get("intent") || "").trim();
+
+    document.getElementById("host").textContent = host || "this one";
+
+    // The escape is the HERO, re-anchored to the active intent (science/03 one-sec study: the
+    // escape did the most work; science/09: "Close it, back to ___", escape is the hero).
+    const back = document.getElementById("back");
+    back.textContent = intent ? `← back to ${intent}` : "← back to your work";
+    back.addEventListener("click", () => {
+      if (history.length > 1) history.back(); else window.close();
+    });
+
+    // Quiet "open anyway" — escapable friction (the release valve that neutralises reactance).
+    // Ask the service worker to allow this host for the session, then proceed.
+    document.getElementById("open").addEventListener("click", () => {
+      if (!host) { if (history.length > 1) history.back(); else window.close(); return; }
+      const go = () => { location.href = "https://" + host + "/"; };
+      try { chrome.runtime.sendMessage({ type: "allowOnce", host }, () => go()); }
+      catch (_) { go(); }
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>intentful — the typing moment</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --paper:#f2efe6; --card:#fbf9f3; --ink:#211e1a; --ink2:#524d44; --muted:#8a8479; --faint:#b8b2a6;
+    --line:rgba(33,30,26,.10); --line2:rgba(33,30,26,.16);
+    --clay:#b1472b; --clay-soft:#b1472b14; --tile:#ece7da;
+    --ui:"Hanken Grotesk",-apple-system,system-ui,sans-serif;
+    --mono:ui-monospace,"SF Mono",Menlo,monospace;
+    /* ---- MOTION TOKENS (the calm rhythm) ---- */
+    --ease-calm:cubic-bezier(.22,.61,.36,1);   /* gentle ease-out — entrances */
+    --ease-soft:cubic-bezier(.4,0,.2,1);        /* symmetric — state changes   */
+    --t-fast:160ms; --t-base:300ms; --t-slow:440ms;
+    --breath:6.5s; --stagger:90ms;
+  }
+  html,body{height:100%}
+  body{font-family:var(--ui);background:var(--paper);color:var(--ink);-webkit-font-smoothing:antialiased;
+    display:flex;flex-direction:column;min-height:100vh}
+
+  .top{display:flex;align-items:center;justify-content:space-between;padding:20px 30px}
+  .brand{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;color:var(--muted)}
+  .brand .seed{width:9px;height:9px;border-radius:50%;background:var(--clay)}
+  .top .gear{color:var(--faint)}
+  main{flex:1;display:flex;flex-direction:column;justify-content:center;padding:0 30px;max-width:640px;width:100%;margin:0 auto}
+
+  /* breathing aperture */
+  @keyframes breathe{0%,100%{transform:scale(.9)}50%{transform:scale(1)}}
+  .orbwrap{display:flex;justify-content:center;margin-bottom:30px}
+  .orb{position:relative;width:38px;height:38px;display:grid;place-items:center}
+  .orb::before{content:"";position:absolute;inset:-8px;border:1.5px solid rgba(177,71,43,.22);border-radius:50%}
+  .orb .core{width:100%;height:100%;border-radius:50%;background:var(--clay);animation:breathe var(--breath) var(--ease-soft) infinite}
+
+  /* command field */
+  .spot{display:flex;align-items:center;gap:16px;background:var(--card);border:1px solid var(--line2);
+    border-radius:18px;padding:0 22px;height:72px;
+    box-shadow:0 20px 48px rgba(33,30,26,.12),0 3px 8px rgba(33,30,26,.06);
+    transition:border-color var(--t-base) var(--ease-soft),box-shadow var(--t-base) var(--ease-soft)}
+  .spot.focus{border-color:var(--clay);box-shadow:0 20px 48px rgba(33,30,26,.12),0 0 0 3px var(--clay-soft)}
+  .typed{flex:1;display:flex;align-items:center;font-size:24px;font-weight:500;letter-spacing:-.02em;line-height:1;white-space:nowrap;overflow:hidden}
+  .typed .t{color:var(--ink)}
+  .typed .t.ph{color:var(--faint)}
+  .caret{width:2px;height:26px;background:var(--clay);margin-left:1px;animation:blink 1.05s steps(1) infinite}
+  @keyframes blink{50%{opacity:0}}
+  .ret{flex:none;display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;color:var(--clay);
+    opacity:.28;transition:opacity var(--t-base) var(--ease-soft)}
+  .ret.on{opacity:1}
+  .ret kbd{font-family:var(--mono);font-size:12px;color:var(--muted);border:1px solid var(--line2);border-radius:6px;padding:3px 7px;background:var(--paper)}
+
+  /* the assembling result — appears UNDER the field, no narration */
+  .result{display:flex;align-items:center;gap:9px;flex-wrap:wrap;min-height:46px;margin-top:20px;padding-left:2px}
+  .reveal{opacity:0;transform:translateY(9px)}
+  .reveal.in{animation:fadeUp var(--t-base) var(--ease-calm) both}
+  @keyframes fadeUp{to{opacity:1;transform:none}}
+  .dur{font-size:12.5px;font-weight:700;color:#fbf9f3;background:var(--clay);padding:8px 13px;border-radius:9px}
+  .aslot{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;font-size:15px;color:#fff}
+  .site{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line2);border-radius:9px;padding:5px 12px 5px 6px;font-size:12.5px;font-weight:600;color:var(--ink2);background:var(--card)}
+  .site .g{width:22px;height:22px;border-radius:6px;background:var(--tile);display:grid;place-items:center;color:var(--ink2)}
+  .site .g svg{width:13px;height:13px;display:block}
+  .addghost{width:34px;height:34px;border-radius:9px;border:1px dashed var(--line2);color:var(--muted);display:grid;place-items:center;font-size:16px}
+
+  footer{display:flex;align-items:center;justify-content:center;padding:16px 30px;border-top:1px solid var(--line)}
+  .hint{font-size:11px;color:var(--faint);font-family:var(--mono)}
+</style>
+</head>
+<body>
+  <div class="top">
+    <div class="brand"><span class="seed"></span>intentful</div>
+    <div class="gear"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M21.5 12h-3M5.5 12h-3M18.5 5.5l-2 2M7.5 16.5l-2 2M18.5 18.5l-2-2M7.5 7.5l-2-2"/></svg></div>
+  </div>
+
+  <main>
+    <div class="orbwrap"><div class="orb"><i class="core"></i></div></div>
+    <div class="spot" id="spot">
+      <div class="typed"><span class="t ph" id="txt">what are you here to do?</span><span class="caret"></span></div>
+      <span class="ret" id="ret">start <kbd>↵</kbd></span>
+    </div>
+    <div class="result" id="result">
+      <span class="reveal dur">5 min</span>
+      <span class="reveal aslot" style="background:#3a8fe0">☀</span>
+      <span class="reveal site"><span class="g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.5 2.5 15.5 0 18M12 3c-2.5 2.5-2.5 15.5 0 18"/></svg></span>weather.com</span>
+      <span class="reveal addghost">＋</span>
+    </div>
+  </main>
+
+  <footer><span class="hint">live demo · loops</span></footer>
+
+<script>
+  const txt=document.getElementById('txt');
+  const ret=document.getElementById('ret');
+  const spot=document.getElementById('spot');
+  const items=[...document.querySelectorAll('.reveal')];
+  const PHRASE="check the weather";
+  const PLACEHOLDER="what are you here to do?";
+  const reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+  function clearResult(){items.forEach(i=>i.classList.remove('in'))}
+  function showResult(){items.forEach((i,idx)=>setTimeout(()=>i.classList.add('in'), idx*90))}
+
+  async function loop(){
+    while(true){
+      // idle
+      txt.textContent=PLACEHOLDER; txt.classList.add('ph');
+      spot.classList.remove('focus'); ret.classList.remove('on'); clearResult();
+      await sleep(1200);
+      // focus + type
+      spot.classList.add('focus'); txt.classList.remove('ph'); txt.textContent='';
+      for(const ch of PHRASE){ txt.textContent+=ch; await sleep(74); }
+      await sleep(340);
+      // the session assembles itself — shown, never announced
+      showResult();
+      await sleep(540);
+      ret.classList.add('on');
+      await sleep(2600);
+      // erase & reset
+      clearResult(); ret.classList.remove('on');
+      for(let k=txt.textContent.length;k>=0;k--){ txt.textContent=txt.textContent.slice(0,k); await sleep(26); }
+      spot.classList.remove('focus');
+      await sleep(500);
+    }
+  }
+
+  if(reduce){
+    // respect reduce-motion: show the resolved state, no looping animation
+    spot.classList.add('focus'); txt.classList.remove('ph'); txt.textContent=PHRASE;
+    ret.classList.add('on'); items.forEach(i=>{i.style.opacity=1;i.style.transform='none'});
+    document.querySelector('.caret').style.display='none';
+  }else{
+    loop();
+  }
+</script>
+</body>
+</html>

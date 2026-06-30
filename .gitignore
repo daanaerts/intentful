@@ -1,0 +1,12 @@
+.build/
+.swiftpm/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+DerivedData/
+
+# Build artifact — regenerate with ./bundle-app.sh
+Intentful.app/
+
+# Local Claude Code overrides
+.claude/settings.local.json

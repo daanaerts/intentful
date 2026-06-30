@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>intentful — dynamic island (blue)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --ink:#f4f1ea;                 /* warm white text */
+    --muted:rgba(244,241,234,.55);
+    --faint:rgba(244,241,234,.3);
+    --clay:#5b93cc;                /* terracotta, brightened for black */
+    --line:rgba(244,241,234,.16);
+    --fill:rgba(244,241,234,.06);
+    --track:rgba(244,241,234,.14);
+    --ui:"Hanken Grotesk",-apple-system,system-ui,sans-serif;
+    --mono:ui-monospace,"SF Mono",Menlo,monospace;
+  }
+  body{font-family:var(--ui);background:#000;color:var(--ink);-webkit-font-smoothing:antialiased;
+    min-height:100vh;display:flex;flex-direction:column;align-items:center;gap:52px;padding:64px 20px 90px}
+  .demo{display:flex;flex-direction:column;align-items:center;gap:14px}
+  .cap{font-family:var(--mono);font-size:11px;color:var(--faint);letter-spacing:.04em}
+
+  /* ===== the island shell (the notch made soft) ===== */
+  .island{background:#0b0b0c;border:1px solid rgba(255,255,255,.05);box-shadow:0 18px 50px rgba(0,0,0,.6)}
+  .lens{width:8px;height:8px;border-radius:50%;background:#000;box-shadow:inset 0 0 0 1.5px #1b1b1d;flex:none}
+
+  /* ring helper */
+  .ring{position:relative;display:grid;place-items:center;flex:none}
+  .ring svg{transform:rotate(-90deg)}
+  .ring .rt{position:absolute;font-family:var(--mono);color:var(--ink);font-weight:600;letter-spacing:-.03em}
+
+  /* ---------- 1 · COMPACT (resting) ---------- */
+  .compact{display:flex;align-items:center;gap:13px;border-radius:30px;height:46px;padding:0 18px}
+  .compact .ring{width:26px;height:26px}
+  .compact .who{display:flex;flex-direction:column;line-height:1.15;max-width:200px}
+  .compact .who .l{font-size:10px;color:var(--muted);font-weight:600}
+  .compact .who .n{font-size:13.5px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .compact .t{font-family:var(--mono);font-size:13.5px;color:var(--ink);font-weight:600;letter-spacing:-.03em;margin-left:4px}
+
+  /* ---------- 2 · EXPANDED (controls) ---------- */
+  .exp{width:392px;border-radius:28px;padding:18px 18px 16px}
+  .exp .head{display:flex;align-items:center;gap:16px}
+  .exp .ring{width:64px;height:64px}
+  .exp .ring .rt{font-size:16px}
+  .exp .meta{flex:1;min-width:0}
+  .exp .meta .l{font-size:11px;color:var(--muted);font-weight:600}
+  .exp .meta .n{font-size:17px;font-weight:600;letter-spacing:-.02em;margin-top:1px}
+  .exp .apps{display:flex;gap:5px;margin-top:9px}
+  .app{width:18px;height:18px;border-radius:5px;display:grid;place-items:center;font-size:9px;font-weight:700;color:#fff;flex:none}
+  .exp .actions{display:flex;align-items:center;gap:9px;margin-top:16px}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--clay);color:#07131f;
+    font-family:var(--ui);font-weight:700;font-size:13.5px;border:none;border-radius:11px;padding:11px 16px;cursor:pointer;flex:1}
+  .btn svg{width:17px;height:17px;display:block}
+  .iconbtn{width:44px;height:44px;border-radius:11px;border:1px solid var(--line);background:var(--fill);color:var(--ink);
+    display:grid;place-items:center;cursor:pointer;flex:none;transition:border-color .12s,background .12s}
+  .iconbtn:hover{border-color:rgba(244,241,234,.4);background:rgba(244,241,234,.1)}
+  .iconbtn svg{width:20px;height:20px;display:block}
+  .exp .escape{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:13px;padding-top:13px;
+    border-top:1px solid rgba(255,255,255,.08);font-size:12px;color:var(--muted);font-weight:600;cursor:pointer}
+  .exp .escape .stub{width:20px;height:20px;border-radius:4px;background:var(--clay);color:#07131f;display:grid;place-items:center}
+  .exp .escape .stub svg{width:12px;height:12px}
+  .exp .escape b{color:var(--ink);font-weight:600}
+
+  /* ---------- 3 · NUDGE (off-lane intercept) ---------- */
+  .nudge{display:flex;align-items:center;gap:12px;border-radius:24px;height:54px;padding:0 8px 0 16px}
+  .nudge .x{width:34px;height:34px;border-radius:9px;background:#111;display:grid;place-items:center;font-size:16px;font-weight:700;color:#fff;flex:none}
+  .nudge .txt{line-height:1.2}
+  .nudge .txt .n{font-size:14px;font-weight:600}
+  .nudge .txt .s{font-size:11px;color:var(--muted);font-weight:500}
+  .nudge .back{font-family:var(--ui);font-size:12.5px;font-weight:700;color:#07131f;background:var(--clay);border:none;border-radius:16px;padding:9px 15px;cursor:pointer;margin-left:6px}
+</style>
+</head>
+<body>
+
+  <!-- 1 · COMPACT -->
+  <div class="demo">
+    <div class="island compact">
+      <div class="ring">
+        <svg width="26" height="26" viewBox="0 0 26 26">
+          <circle cx="13" cy="13" r="10.5" fill="none" stroke="var(--track)" stroke-width="2.5"/>
+          <circle cx="13" cy="13" r="10.5" fill="none" stroke="var(--clay)" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="66" stroke-dashoffset="42"/>
+        </svg>
+      </div>
+      <div class="who"><span class="l">focusing on</span><span class="n">write the Q3 memo</span></div>
+      <span class="lens"></span>
+      <span class="t">16:46</span>
+    </div>
+    <div class="cap">compact · resting (sits at the notch)</div>
+  </div>
+
+  <!-- 2 · EXPANDED -->
+  <div class="demo">
+    <div class="island exp">
+      <div class="head">
+        <div class="ring">
+          <svg width="64" height="64" viewBox="0 0 64 64">
+            <circle cx="32" cy="32" r="28" fill="none" stroke="var(--track)" stroke-width="4"/>
+            <circle cx="32" cy="32" r="28" fill="none" stroke="var(--clay)" stroke-width="4" stroke-linecap="round" stroke-dasharray="176" stroke-dashoffset="111"/>
+          </svg>
+          <span class="rt">16:46</span>
+        </div>
+        <div class="meta">
+          <div class="l">focusing on</div>
+          <div class="n">write the Q3 memo</div>
+          <div class="apps">
+            <span class="app" style="background:#16181d">‹›</span>
+            <span class="app" style="background:#e9e9e6;color:#111">N</span>
+            <span class="app" style="background:#4b56c0">◣</span>
+          </div>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M5 12.5l4.2 4.2L19 6.5"/></svg> i'm done</button>
+        <button class="iconbtn" title="more time"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10.5" cy="13" r="6.6"/><path d="M10.5 9.6V13l2.6 1.6"/><path d="M18.6 3.4v5M21.1 5.9h-5"/></svg></button>
+        <button class="iconbtn" title="step away — holds the timer"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="7" y="6" width="3.6" height="12" rx="1.3"/><rect x="13.4" y="6" width="3.6" height="12" rx="1.3"/></svg></button>
+      </div>
+      <div class="escape"><span class="stub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 8a2 2 0 012-2h12a2 2 0 012 2 2 2 0 000 4 2 2 0 000 4 2 2 0 01-2 2H6a2 2 0 01-2-2 2 2 0 000-4 2 2 0 000-4z"/></svg></span><b>get out of jail free</b></div>
+    </div>
+    <div class="cap">expanded · on tap (the focus controls)</div>
+  </div>
+
+  <!-- 3 · NUDGE -->
+  <div class="demo">
+    <div class="island nudge">
+      <div class="x">𝕏</div>
+      <div class="txt"><div class="n">x.com</div><div class="s">not part of this session</div></div>
+      <button class="back">back to it</button>
+    </div>
+    <div class="cap">nudge · off-lane intercept (a quiet banner, not a wall)</div>
+  </div>
+
+</body>
+</html>

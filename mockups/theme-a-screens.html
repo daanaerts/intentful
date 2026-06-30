@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>intentful — screens (paper · spotlight)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --paper:#f2efe6; --card:#fbf9f3; --ink:#211e1a; --ink2:#524d44; --muted:#8a8479; --faint:#b8b2a6;
+    --line:rgba(33,30,26,.10); --line2:rgba(33,30,26,.16);
+    --clay:#b1472b; --clay-soft:#b1472b14;
+    --allow:#3c6140; --block:#a8492f; --tile:#ece7da;
+    --ui:"Hanken Grotesk",-apple-system,system-ui,sans-serif;
+    --mono:ui-monospace,"SF Mono",Menlo,monospace;
+  }
+  html{scroll-snap-type:y mandatory;scroll-behavior:smooth}
+  body{font-family:var(--ui);color:var(--ink);-webkit-font-smoothing:antialiased;background:#cfc8ba}
+
+  .screen{height:100vh;scroll-snap-align:start;background:var(--paper);display:flex;flex-direction:column;
+    position:relative;overflow:hidden;border-bottom:1px solid rgba(0,0,0,.12)}
+  .tag{position:absolute;top:18px;right:24px;font-family:var(--mono);font-size:11px;color:var(--faint);letter-spacing:.04em;z-index:5}
+
+  /* shared bits */
+  .top{display:flex;align-items:center;justify-content:space-between;padding:20px 30px}
+  .brand{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;color:var(--muted)}
+  .brand .seed{width:9px;height:9px;border-radius:50%;background:var(--clay)}
+  .top .gear{color:var(--faint)}
+  main{flex:1;display:flex;flex-direction:column;justify-content:center;padding:0 30px;max-width:640px;width:100%;margin:0 auto}
+  .center{align-items:center;text-align:center}
+  footer{display:flex;align-items:center;justify-content:space-between;padding:16px 30px;border-top:1px solid var(--line)}
+
+  /* the breathing circle — flat terracotta, no glow */
+  @keyframes breathe{0%,100%{transform:scale(.9)}50%{transform:scale(1)}}
+  .orbwrap{display:flex;justify-content:center;margin-bottom:30px}
+  .orb{position:relative;width:38px;height:38px;display:grid;place-items:center}
+  .orb.lg{width:52px;height:52px}
+  .orb::before{content:"";position:absolute;inset:-8px;border:1.5px solid rgba(177,71,43,.22);border-radius:50%}
+  .orb .core{width:100%;height:100%;border-radius:50%;background:var(--clay);animation:breathe 6.5s ease-in-out infinite}
+
+  /* command field */
+  .spot{display:flex;align-items:center;gap:16px;background:var(--card);border:1px solid var(--line2);
+    border-radius:18px;padding:0 22px;height:72px;
+    box-shadow:0 20px 48px rgba(33,30,26,.12),0 3px 8px rgba(33,30,26,.06);margin-bottom:34px;
+    transition:border-color .15s,box-shadow .15s}
+  .spot:focus-within{border-color:var(--clay);box-shadow:0 20px 48px rgba(33,30,26,.12),0 0 0 3px var(--clay-soft)}
+  .spot input{flex:1;background:none;border:none;outline:none;color:var(--ink);font-family:var(--ui);
+    font-size:24px;font-weight:500;letter-spacing:-.02em;caret-color:var(--clay)}
+  .spot input::placeholder{color:var(--faint);font-weight:500}
+  .spot .ret{flex:none;display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;color:var(--clay)}
+  .spot .ret kbd{font-family:var(--mono);font-size:12px;color:var(--muted);border:1px solid var(--line2);border-radius:6px;padding:3px 7px;background:var(--paper)}
+
+  /* compact list */
+  .seclab{font-size:11.5px;font-weight:600;color:var(--muted);margin:0 0 5px 4px;letter-spacing:.01em}
+  .seclab.spaced{margin-top:22px}
+  .list{display:flex;flex-direction:column}
+  .item{display:grid;grid-template-columns:28px 1fr auto;align-items:center;gap:12px;padding:8px 6px;border-radius:8px;cursor:pointer;transition:background .12s}
+  .item:hover{background:var(--clay-soft)}
+  .item:active{background:#b1472b1f}
+  .ic{width:28px;height:28px;border-radius:7px;background:var(--tile);display:grid;place-items:center;color:var(--ink2)}
+  .ic svg{width:16px;height:16px;display:block}
+  .ibody{display:flex;align-items:center;gap:11px;min-width:0;overflow:hidden}
+  .nm{font-size:15px;font-weight:600;letter-spacing:-.01em;color:var(--ink);white-space:nowrap}
+  .apps{display:flex;gap:4px;flex:none}
+  .app{width:17px;height:17px;border-radius:4px;display:grid;place-items:center;font-size:8.5px;font-weight:700;color:#fff}
+  .app.more{background:none;color:var(--muted);border:1px solid var(--line2);font-size:8px}
+  .leader{flex:1;border-bottom:1px dotted var(--line2);transform:translateY(-2px);min-width:14px}
+  .val{font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap;letter-spacing:-.03em}
+  .val b{color:var(--ink);font-weight:600}
+  .later .item{opacity:.58}
+
+  /* buttons */
+  .btn{display:block;width:100%;text-align:center;background:var(--clay);color:#fbf9f3;font-weight:600;font-size:14.5px;padding:14px;border-radius:11px;cursor:pointer;border:none;font-family:var(--ui);transition:filter .12s,transform .06s}
+  .btn:hover{filter:brightness(1.05)}
+  .btn:active{transform:translateY(1px)}
+  .ghost{display:block;width:100%;text-align:center;background:none;color:var(--ink2);font-weight:600;font-size:13.5px;padding:12px;border-radius:11px;border:1px solid var(--line2);cursor:pointer;font-family:var(--ui);transition:border-color .12s,color .12s}
+  .ghost:hover{border-color:var(--clay);color:var(--ink)}
+  .linkrow{display:flex;align-items:center;justify-content:center;gap:7px;margin-top:16px;font-size:12.5px;color:var(--muted);font-weight:500}
+  .linkrow b{color:var(--clay);font-weight:600}
+
+  /* ticket */
+  .ticket{display:flex;align-items:center;gap:9px;border:1px dashed var(--line2);border-radius:8px;padding:6px 12px}
+  .ticket .stub{width:21px;height:21px;border-radius:4px;background:var(--clay);color:#fbf9f3;display:grid;place-items:center}
+  .ticket .stub svg{width:12px;height:12px}
+  .ticket b{font-size:12px;font-weight:600;color:var(--ink)}
+  .pill{font-size:12.5px;font-weight:600;color:var(--ink2);border:1px solid var(--line2);border-radius:8px;padding:7px 13px}
+
+  /* shaping / moment cards */
+  .moment{font-size:30px;font-weight:600;letter-spacing:-.025em;color:var(--ink);margin-bottom:6px}
+  .moment.sm{font-size:23px}
+  .said{font-size:11.5px;font-weight:600;color:var(--muted);margin-bottom:20px;letter-spacing:.02em}
+  .lane{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:18px;text-align:left}
+  .lanelab{font-size:11px;color:var(--muted);font-weight:600;margin-bottom:12px;display:flex;justify-content:space-between}
+  .chips{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .chip{font-size:13px;font-weight:600;padding:8px 13px;border-radius:8px;border:1px solid var(--line2);color:var(--ink2);background:var(--card)}
+  .chip.on{background:var(--clay);color:#fbf9f3;border-color:transparent}
+  .lapps{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px}
+  .app.big{width:32px;height:32px;border-radius:9px;font-size:14px}
+  .addghost{width:32px;height:32px;border-radius:9px;border:1px dashed var(--line2);color:var(--muted);display:grid;place-items:center;font-size:16px}
+  .lsites{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px}
+  .site{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line2);border-radius:9px;padding:5px 12px 5px 6px;font-size:12.5px;font-weight:600;color:var(--ink2);background:var(--card)}
+  .site .g{width:22px;height:22px;border-radius:6px;background:var(--tile);display:grid;place-items:center;color:var(--ink2)}
+  .site .g svg{width:13px;height:13px;display:block}
+  .divlab{display:flex;align-items:center;gap:10px;font-size:11px;color:var(--muted);font-weight:600;margin:14px 0 10px}
+  .divlab .rule{flex:1;height:1px;background:var(--line)}
+
+  /* focusing timer */
+  .timer{font-family:var(--mono);font-size:40px;font-weight:500;letter-spacing:-.04em;color:var(--ink);margin:4px 0 2px}
+  .timersub{font-size:12.5px;color:var(--muted);font-weight:500}
+  .focusring{position:relative;width:132px;height:132px;margin:0 auto 24px;display:grid;place-items:center}
+  .focusring svg{position:absolute;inset:0;transform:rotate(-90deg)}
+  .focusring .rcore{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+  .focusring .rcore .t{font-family:var(--mono);font-size:31px;font-weight:600;letter-spacing:-.03em;color:var(--ink);line-height:1}
+  .focusring .rcore .s{font-size:10.5px;color:var(--muted);font-weight:600;margin-top:5px;letter-spacing:.04em}
+  /* in-session controls: one primary (icon+text) + icon-only */
+  .actions{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:24px}
+  .btn.inline{width:auto;display:inline-flex;align-items:center;gap:9px;padding:13px 22px}
+  .btn.inline svg{width:18px;height:18px;display:block}
+  .actwrap{position:relative;display:grid;place-items:center}
+  .iconbtn{width:50px;height:50px;border-radius:12px;border:1px solid var(--line2);background:var(--card);color:var(--ink2);display:grid;place-items:center;cursor:pointer;font-family:var(--ui);transition:border-color .12s,color .12s}
+  .iconbtn:hover{border-color:var(--clay);color:var(--ink)}
+  .iconbtn svg{width:21px;height:21px;display:block}
+  .pop{position:absolute;bottom:60px;left:50%;transform:translateX(-50%);background:var(--card);border:1px solid var(--line2);
+    border-radius:12px;padding:6px;display:flex;gap:4px;white-space:nowrap;box-shadow:0 16px 34px rgba(33,30,26,.16)}
+  .pop .opt{font-size:12.5px;font-weight:600;color:var(--ink2);padding:8px 11px;border-radius:8px;cursor:pointer;font-variant-numeric:tabular-nums}
+  .pop .opt:hover{background:var(--clay-soft);color:var(--clay)}
+  .pop::after{content:"";position:absolute;bottom:-6px;left:50%;transform:translateX(-50%) rotate(45deg);width:11px;height:11px;background:var(--card);border-right:1px solid var(--line2);border-bottom:1px solid var(--line2)}
+
+  /* off-lane subject (friction/block) */
+  .subject{display:flex;align-items:center;gap:13px;justify-content:center;margin-bottom:22px}
+  .subject .ico{width:46px;height:46px;border-radius:12px;display:grid;place-items:center;font-size:22px;font-weight:700;color:#fff;background:#111}
+  .subject .nmx{font-size:17px;font-weight:600;color:var(--ink)}
+  .subject .nmx span{display:block;font-size:12px;color:var(--muted);font-weight:500;margin-top:2px}
+
+  /* countdown ring */
+  .ring{position:relative;width:108px;height:108px;margin:0 auto 22px}
+  .ring svg{transform:rotate(-90deg)}
+  .ring .core{position:absolute;inset:0;display:grid;place-items:center}
+  .ring .core .t{font-family:var(--mono);font-size:21px;font-weight:600;color:var(--ink)}
+
+  .big-num{font-family:var(--mono);font-size:60px;font-weight:600;letter-spacing:-.04em;color:var(--clay);line-height:1}
+  .reclaim{font-size:15px;color:var(--ink2);font-weight:500;margin:14px 0 4px}
+
+  .scrollnote{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);font-size:11px;color:#6c6557;
+    background:rgba(255,255,255,.7);border:1px solid rgba(0,0,0,.08);border-radius:99px;padding:5px 13px;z-index:50;font-weight:600}
+</style>
+</head>
+<body>
+
+<!-- ============ 01 · HOME ============ -->
+<section class="screen">
+  <div class="tag">01 · home</div>
+  <div class="top">
+    <div class="brand"><span class="seed"></span>intentful</div>
+    <div class="gear"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M21.5 12h-3M5.5 12h-3M18.5 5.5l-2 2M7.5 16.5l-2 2M18.5 18.5l-2-2M7.5 7.5l-2-2"/></svg></div>
+  </div>
+  <main>
+    <div class="orbwrap"><div class="orb"><i class="core"></i></div></div>
+    <div class="spot">
+      <input placeholder="what are you here to do?" />
+      <span class="ret">start <kbd>↵</kbd></span>
+    </div>
+    <div class="seclab">Your day</div>
+    <div class="list">
+      <div class="item">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 13l2.5-7.5A2 2 0 017.4 4h9.2a2 2 0 011.9 1.5L21 13M3 13v5a2 2 0 002 2h14a2 2 0 002-2v-5M3 13h5l1.5 2.5h5L16 13h5"/></svg></div>
+        <div class="ibody"><span class="nm">catch up on inbox</span><div class="apps"><span class="app" style="background:#2266e3">✉</span><span class="app" style="background:#e0463d">▦</span></div><span class="leader"></span></div>
+        <div class="val"><b>6</b> min today</div>
+      </div>
+      <div class="item">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none"/></svg></div>
+        <div class="ibody"><span class="nm">deep work</span><div class="apps"><span class="app" style="background:#16181d">‹›</span><span class="app" style="background:#4b56c0">◣</span><span class="app" style="background:#e9e9e6;color:#111">N</span></div><span class="leader"></span></div>
+        <div class="val"><b>32</b> min today</div>
+      </div>
+      <div class="item">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M16.5 3.5l4 4L8 20l-4.5 1L4.5 16.5 16.5 3.5z"/><path d="M14 6l4 4"/></svg></div>
+        <div class="ibody"><span class="nm">design pass</span><div class="apps"><span class="app" style="background:#a259ff">✦</span><span class="app" style="background:#1f7de8">◯</span><span class="app more">+2</span></div><span class="leader"></span></div>
+        <div class="val">—</div>
+      </div>
+    </div>
+    <div class="seclab spaced">Earlier</div>
+    <div class="list later">
+      <div class="item">
+        <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5h16v11H8l-4 3.5V5z"/></svg></div>
+        <div class="ibody"><span class="nm">reply to slack threads</span><div class="apps"><span class="app" style="background:#4a154b">#</span></div><span class="leader"></span></div>
+        <div class="val">last · <b>14</b>m</div>
+      </div>
+    </div>
+  </main>
+  <footer>
+    <span class="pill">Settings</span>
+    <div class="ticket"><span class="stub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 8a2 2 0 012-2h12a2 2 0 012 2 2 2 0 000 4 2 2 0 000 4 2 2 0 01-2 2H6a2 2 0 01-2-2 2 2 0 000-4 2 2 0 000-4z"/></svg></span><b>get out of jail free</b></div>
+  </footer>
+</section>
+
+<!-- ============ 02 · SHAPING ============ -->
+<section class="screen">
+  <div class="tag">02 · shaping</div>
+  <div class="top"><div class="brand"><span class="seed"></span>intentful</div><div></div></div>
+  <main class="center">
+    <div class="orbwrap"><div class="orb"><i class="core"></i></div></div>
+    <div class="moment">write the Q3 memo</div>
+    <div style="height:22px"></div>
+    <div class="lane" style="width:100%">
+      <div class="lanelab"><span>how long</span><span style="color:var(--clay)">about 45 min</span></div>
+      <div class="chips"><span class="chip">25 min</span><span class="chip on">45 min</span><span class="chip">90 min</span><span class="chip">custom</span></div>
+      <div class="divlab">applications<span class="rule"></span></div>
+      <div class="lapps">
+        <span class="app big" style="background:#16181d">‹›</span>
+        <span class="app big" style="background:#e9e9e6;color:#111">N</span>
+        <span class="app big" style="background:#4b56c0">◣</span>
+        <span class="addghost">＋</span>
+      </div>
+      <div class="divlab">websites<span class="rule"></span></div>
+      <div class="lsites">
+        <span class="site"><span class="g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.5 2.5 15.5 0 18M12 3c-2.5 2.5-2.5 15.5 0 18"/></svg></span>notion.so</span>
+        <span class="site"><span class="g"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.5 2.5 15.5 0 18M12 3c-2.5 2.5-2.5 15.5 0 18"/></svg></span>figma.com</span>
+        <span class="addghost">＋</span>
+      </div>
+    </div>
+    <button class="btn">start intentful session</button>
+    <div class="linkrow"><b>adjust session</b></div>
+  </main>
+</section>
+
+<!-- ============ 03 · FOCUSING ============ -->
+<section class="screen">
+  <div class="tag">03 · focusing</div>
+  <div class="top"><div class="brand"><span class="seed"></span>intentful</div><div></div></div>
+  <main class="center">
+    <div class="focusring">
+      <svg width="132" height="132" viewBox="0 0 132 132">
+        <circle cx="66" cy="66" r="60" fill="none" stroke="rgba(33,30,26,.10)" stroke-width="5"/>
+        <circle cx="66" cy="66" r="60" fill="none" stroke="var(--clay)" stroke-width="5" stroke-linecap="round"
+          stroke-dasharray="377" stroke-dashoffset="237"/>
+      </svg>
+      <div class="rcore"><div class="t">16:46</div><div class="s">left</div></div>
+    </div>
+    <div class="said">focusing on</div>
+    <div class="moment">write the Q3 memo</div>
+    <div class="timersub" style="margin-top:4px">of 45 min</div>
+    <div class="lapps" style="justify-content:center;margin:10px 0 4px">
+      <span class="app big" style="background:#16181d">‹›</span>
+      <span class="app big" style="background:#e9e9e6;color:#111">N</span>
+      <span class="app big" style="background:#4b56c0">◣</span>
+    </div>
+    <div class="actions">
+      <button class="btn inline"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.5l4.2 4.2L19 6.5"/></svg> i'm done</button>
+      <div class="actwrap">
+        <button class="iconbtn" title="more time"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10.5" cy="13" r="6.6"/><path d="M10.5 9.6V13l2.6 1.6"/><path d="M18.6 3.4v5M21.1 5.9h-5"/></svg></button>
+        <div class="pop"><span class="opt">+5m</span><span class="opt">+10m</span><span class="opt">+15m</span><span class="opt">custom</span></div>
+      </div>
+      <button class="iconbtn" title="step away — holds the timer"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="7" y="6" width="3.6" height="12" rx="1.3"/><rect x="13.4" y="6" width="3.6" height="12" rx="1.3"/></svg></button>
+    </div>
+  </main>
+  <footer style="justify-content:center">
+    <div class="ticket"><span class="stub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 8a2 2 0 012-2h12a2 2 0 012 2 2 2 0 000 4 2 2 0 000 4 2 2 0 01-2 2H6a2 2 0 01-2-2 2 2 0 000-4 2 2 0 000-4z"/></svg></span><b>get out of jail free</b></div>
+  </footer>
+</section>
+
+<!-- ============ 04 · FRICTION ============ -->
+<section class="screen">
+  <div class="tag">04 · friction</div>
+  <div class="top"><div class="brand"><span class="seed"></span>intentful</div><div></div></div>
+  <main class="center">
+    <div class="ring">
+      <svg width="108" height="108" viewBox="0 0 108 108">
+        <circle cx="54" cy="54" r="49" fill="none" stroke="rgba(33,30,26,.12)" stroke-width="5"/>
+        <circle cx="54" cy="54" r="49" fill="none" stroke="#b1472b" stroke-width="5" stroke-linecap="round"
+          stroke-dasharray="308" stroke-dashoffset="120"/>
+      </svg>
+      <div class="core"><div class="t">0:12</div></div>
+    </div>
+    <div class="subject">
+      <div class="ico" style="background:#111">𝕏</div>
+      <div class="nmx" style="text-align:left">x.com<span>not part of this session</span></div>
+    </div>
+    <div class="moment sm">you came here to write the Q3 memo</div>
+    <div style="height:26px"></div>
+    <div style="width:100%;max-width:340px">
+      <button class="btn">back to the memo</button>
+      <div style="height:10px"></div>
+      <div class="ticket" style="justify-content:center"><span class="stub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 8a2 2 0 012-2h12a2 2 0 012 2 2 2 0 000 4 2 2 0 000 4 2 2 0 01-2 2H6a2 2 0 01-2-2 2 2 0 000-4 2 2 0 000-4z"/></svg></span><b>get out of jail free</b></div>
+    </div>
+  </main>
+</section>
+
+<!-- ============ 05 · BLOCK ============ -->
+<section class="screen">
+  <div class="tag">05 · block</div>
+  <div class="top"><div class="brand"><span class="seed"></span>intentful</div><div></div></div>
+  <main class="center">
+    <div class="orbwrap"><div class="orb"><i class="core"></i></div></div>
+    <div class="subject">
+      <div class="ico" style="background:#111">𝕏</div>
+      <div class="nmx" style="text-align:left">x.com<span style="color:var(--block)">set aside this session</span></div>
+    </div>
+    <div class="moment sm">x.com is set aside until your session ends</div>
+    <div class="said" style="margin-top:14px;margin-bottom:26px">you chose to keep this one closed while you write the Q3 memo</div>
+    <div style="width:100%;max-width:340px">
+      <button class="btn">back to the memo</button>
+      <div style="height:10px"></div>
+      <div class="ticket" style="justify-content:center"><span class="stub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 8a2 2 0 012-2h12a2 2 0 012 2 2 2 0 000 4 2 2 0 000 4 2 2 0 01-2 2H6a2 2 0 01-2-2 2 2 0 000-4 2 2 0 000-4z"/></svg></span><b>get out of jail free</b></div>
+    </div>
+  </main>
+</section>
+
+<!-- ============ 06 · COMPLETE ============ -->
+<section class="screen">
+  <div class="tag">06 · complete</div>
+  <div class="top"><div class="brand"><span class="seed"></span>intentful</div><div></div></div>
+  <main class="center">
+    <div class="orbwrap"><div class="orb lg"><i class="core"></i></div></div>
+    <div class="said">session complete</div>
+    <div class="moment sm" style="margin-bottom:24px">write the Q3 memo</div>
+    <div class="big-num">47</div>
+    <div class="reclaim">focused minutes reclaimed</div>
+    <div class="said" style="margin-top:6px;margin-bottom:28px">that's the third day this week you came back to it</div>
+    <div style="display:flex;gap:10px;width:100%;max-width:380px">
+      <button class="ghost" style="flex:1">done</button>
+      <button class="btn" style="flex:1">start another</button>
+    </div>
+  </main>
+</section>
+
+<div class="scrollnote">scroll ↓ to move between screens</div>
+
+</body>
+</html>
