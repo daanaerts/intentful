@@ -39,7 +39,7 @@ future self. Willpower-as-a-fuel-tank is not reliable enough to build on
 |---|---|---|---|
 | 1 | **Name the action, define "done."** Specific, concrete, self-authored intents beat vague ones. | The intent sentence; the coaching under it | `science/01-phrasing-the-intent.md` |
 | 2 | **Nest the intent.** A session means more when it ladders up to a larger "why" — *if* shown at the right moment. | Broader life/quarter/week intentions (proposed) | `science/02-nested-intentions.md` |
-| 3 | **Friction, chosen by the user.** A warm pause beats a wall for most; the wall is a real option for the few who pre-commit to it. | The gentle → friction → hard-block dial; standing block list | `science/03-friction-and-the-wall.md` |
+| 3 | **Friction by zone, not a dial (ADR-0017).** A short escapable breath for the gray middle; a self-chosen wall for what's on your *block list*. Autonomy lives in the lists, not a slider. | The three zones in `decide()`; the 8s one-breath; the "block list" wall | `science/03-friction-and-the-wall.md` |
 | 4 | **Clear the cue.** Out of sight genuinely lowers the automatic reach; fewer tools = less attention residue. | "Clear the space"; suspend/hide; one-intent framing | `science/04-clearing-the-space.md` |
 | 5 | **Externalize time, then rest.** A chosen, visible timebox offloads time-keeping; real breaks restore. | The ring, the capsule, the 45/15 default, the taper, "take 15" | `science/05-time-breaks-and-flow.md` |
 | 6 | **Consistency, not a losable streak.** Self-compassion + autonomy sustain a habit; shame and broken streaks collapse it. | No-streak design; "reclaimed time"; warm copy; the break | `science/06-consistency-not-streaks.md` |

@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>intentful — home (command field)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --paper:#f2efe6; --card:#fbf9f3; --ink:#211e1a; --ink2:#524d44; --muted:#8a8479; --faint:#b8b2a6;
+    --line:rgba(33,30,26,.10); --line2:rgba(33,30,26,.16);
+    --accent:#2f5d8a; --accent-soft:#2f5d8a14; --on-accent:#fbf9f3; --tile:#ece7da;
+    --ui:"Hanken Grotesk",-apple-system,system-ui,sans-serif;
+    --mono:ui-monospace,"SF Mono",Menlo,monospace;
+    --ease-calm:cubic-bezier(.22,.61,.36,1);
+    --ease-soft:cubic-bezier(.4,0,.2,1);
+    --t-fast:160ms; --t-base:300ms; --t-slow:440ms; --stagger:90ms;
+  }
+  html,body{height:100%}
+  body{font-family:var(--ui);background:var(--paper);color:var(--ink);-webkit-font-smoothing:antialiased;
+    display:flex;flex-direction:column;min-height:100vh}
+  svg{display:block}
+
+  /* ───────── chrome ───────── */
+  .top{display:flex;align-items:center;justify-content:space-between;padding:22px 26px}
+  .brand{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:600;color:var(--ink)}
+  /* the breathing logo — flat accent disc, NO outer ring, bigger (ADR-0013 aperture
+     restyled as the wordmark mark). 4s grow · 4s hold · 4s shrink · 4s hold = 16s. */
+  .logo{width:20px;height:20px;border-radius:50%;background:var(--accent);
+    animation:breathe 16s linear infinite}
+  @keyframes breathe{
+    0%   {transform:scale(.82)}
+    25%  {transform:scale(1)}    /* 4s growing */
+    50%  {transform:scale(1)}    /* 4s hold (big) */
+    75%  {transform:scale(.82)}  /* 4s shrinking */
+    100% {transform:scale(.82)}  /* 4s hold (small) */
+  }
+  /* plain icon buttons — no pill, no outline (just the glyph) */
+  .iconbtn{background:none;border:none;cursor:pointer;color:var(--muted);padding:6px;border-radius:8px;
+    transition:color var(--t-fast) var(--ease-soft)}
+  .iconbtn:hover{color:var(--ink)}
+
+  main{flex:1;display:flex;flex-direction:column;justify-content:center;padding:0 30px 60px;
+    max-width:640px;width:100%;margin:0 auto}
+
+  /* ───────── command field ───────── */
+  .field{display:flex;align-items:center;gap:16px;background:var(--card);border:1px solid var(--line2);
+    border-radius:18px;padding:0 22px;height:74px;
+    box-shadow:0 20px 48px rgba(33,30,26,.12),0 3px 8px rgba(33,30,26,.06);
+    transition:border-color var(--t-base) var(--ease-soft),box-shadow var(--t-base) var(--ease-soft)}
+  .field:focus-within{border-color:var(--accent);box-shadow:0 20px 48px rgba(33,30,26,.12),0 0 0 3px var(--accent-soft)}
+  .field input{flex:1;border:none;outline:none;background:none;font-family:var(--ui);
+    font-size:24px;font-weight:500;letter-spacing:-.02em;color:var(--ink);min-width:0}
+  .field input::placeholder{color:var(--faint)}
+  .ret{flex:none;display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;color:var(--accent);
+    opacity:.28;transition:opacity var(--t-base) var(--ease-soft);white-space:nowrap}
+  .ret.on{opacity:1}
+  .ret kbd{font-family:var(--mono);font-size:12px;color:var(--muted);border:1px solid var(--line2);
+    border-radius:6px;padding:3px 7px;background:var(--paper)}
+
+  /* ───────── history autocomplete (recall, not a shelf) ───────── */
+  .fieldwrap{position:relative}
+  .ac{position:absolute;top:calc(100% + 8px);left:0;right:0;z-index:8;background:var(--card);
+    border:1px solid var(--line2);border-radius:14px;padding:6px;
+    box-shadow:0 16px 40px rgba(33,30,26,.16);display:none}
+  .ac.on{display:block}
+  .ac .row{display:flex;align-items:center;gap:11px;padding:11px 14px;border-radius:9px;cursor:pointer}
+  .ac .row:hover,.ac .row.hl{background:var(--accent-soft)}
+  .ac .row .label{font-size:16px;font-weight:500;color:var(--ink);letter-spacing:-.01em}
+  .ac .row .pin{font-size:9.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);
+    border:1px solid var(--accent);border-radius:5px;padding:1px 5px}
+  .ac .row .acdur{margin-left:auto;font-family:var(--mono);font-size:11.5px;color:var(--faint)}
+
+  /* ───────── the assembling lane ───────── */
+  .result{display:flex;align-items:center;gap:9px;flex-wrap:wrap;min-height:46px;margin-top:20px;padding-left:2px}
+  .reveal{opacity:0;transform:translateY(9px);animation:fadeUp var(--t-base) var(--ease-calm) both}
+  @keyframes fadeUp{to{opacity:1;transform:none}}
+  .durwrap{position:relative;display:inline-flex}
+  .dur{font-family:var(--mono);font-size:12.5px;font-weight:700;color:var(--on-accent);background:var(--accent);
+    padding:9px 13px;border-radius:9px;border:none;cursor:pointer;transition:filter var(--t-fast)}
+  .dur:hover{filter:brightness(1.08)}
+  .durpop{position:absolute;top:calc(100% + 8px);left:0;z-index:9;min-width:148px;background:var(--card);
+    border:1px solid var(--line2);border-radius:11px;padding:5px;box-shadow:0 16px 40px rgba(33,30,26,.16);display:none}
+  .durpop.on{display:block}
+  .durpop .o{display:flex;align-items:center;gap:6px;padding:8px 11px;border-radius:7px;cursor:pointer;
+    font-size:13px;font-weight:600;color:var(--ink)}
+  .durpop .o:hover{background:var(--accent-soft)}
+  .durpop .o.sel{color:var(--accent)}
+  .durpop .o .mn{font-family:var(--mono)}
+  .durpop .o .tick{margin-left:auto;color:var(--accent)}
+  .durpop .o .tick svg{width:13px;height:13px}
+  .durpop .custom{display:flex;align-items:center;gap:7px;padding:7px 11px;border-top:1px solid var(--line);margin-top:3px}
+  .durpop .custom input{width:54px;border:1px solid var(--line2);border-radius:6px;padding:5px 7px;
+    font-family:var(--mono);font-size:12.5px;outline:none;background:var(--paper);color:var(--ink)}
+  .durpop .custom input:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  .durpop .custom span{font-family:var(--mono);font-size:12px;color:var(--muted)}
+  .chip{position:relative}
+  .chip .x{position:absolute;top:-6px;right:-6px;width:17px;height:17px;border-radius:50%;background:var(--ink2);
+    color:var(--card);border:none;cursor:pointer;display:none;place-items:center}
+  .chip .x svg{width:9px;height:9px}
+  .chip:hover .x{display:grid}
+  .tile{width:34px;height:34px;border-radius:9px;background:var(--tile);display:grid;place-items:center;color:var(--ink2)}
+  .tile svg{width:19px;height:19px}
+  .site{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line2);border-radius:9px;
+    padding:5px 12px 5px 6px;font-size:12.5px;font-weight:600;color:var(--ink2);background:var(--card)}
+  .site .g{width:22px;height:22px;border-radius:6px;background:var(--tile);display:grid;place-items:center;color:var(--ink2)}
+  .site .g svg{width:13px;height:13px}
+  .add{width:34px;height:34px;border-radius:9px;border:1px dashed var(--line2);color:var(--muted);
+    background:none;cursor:pointer;display:grid;place-items:center;transition:border-color var(--t-fast),color var(--t-fast)}
+  .add:hover{border-color:var(--accent);color:var(--accent)}
+  .add svg{width:16px;height:16px}
+
+  /* ───────── omni-add (the ＋ becomes another command line) ───────── */
+  .omni{position:relative;display:inline-flex;flex-direction:column;gap:0}
+  .omni .bar{display:inline-flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--accent);
+    border-radius:9px;padding:6px 10px;box-shadow:0 0 0 3px var(--accent-soft)}
+  .omni .bar input{border:none;outline:none;background:none;font-family:var(--ui);font-size:13px;font-weight:600;
+    color:var(--ink);width:150px}
+  .omni .bar input::placeholder{color:var(--faint);font-weight:500}
+  .menu{position:absolute;top:42px;left:0;z-index:5;min-width:240px;background:var(--card);
+    border:1px solid var(--line2);border-radius:12px;padding:5px;
+    box-shadow:0 16px 40px rgba(33,30,26,.16);max-height:248px;overflow:auto}
+  .opt{display:flex;align-items:center;gap:10px;padding:7px 9px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:600;color:var(--ink)}
+  .opt:hover,.opt.hl{background:var(--accent-soft)}
+  .opt .k{font-size:10.5px;font-weight:600;color:var(--faint);margin-left:auto;font-family:var(--mono)}
+  .opt .mini{width:24px;height:24px;border-radius:7px;background:var(--tile);display:grid;place-items:center;color:var(--ink2)}
+  .opt .mini svg{width:14px;height:14px}
+  .empty{padding:9px;font-size:12.5px;color:var(--muted)}
+
+  /* ───────── corner affordances (plain, in the window corners) ───────── */
+  .corner{position:fixed;bottom:0;background:none;border:none;cursor:pointer;font-family:var(--ui);
+    font-size:13px;font-weight:600;color:var(--muted);padding:26px 30px;
+    transition:color var(--t-fast) var(--ease-soft);display:inline-flex;align-items:center;gap:8px}
+  .corner:hover{color:var(--ink)}
+  .corner.left{left:0}
+  .corner.right{right:0}
+  .corner.right svg{width:15px;height:15px}
+
+  /* ───────── shortcut discoverability: hold ⌘ to reveal keys on affordances ───────── */
+  /* the badges only exist while ⌘ is down — no permanent clutter, no hover tooltips */
+  [data-key]{position:relative}
+  [data-key]::after{
+    content:attr(data-key);position:absolute;left:50%;top:calc(100% + 7px);transform:translateX(-50%) scale(.9);
+    font-family:var(--mono);font-size:10.5px;font-weight:600;color:var(--ink2);
+    background:var(--card);border:1px solid var(--line2);border-radius:6px;padding:2px 6px;white-space:nowrap;
+    pointer-events:none;z-index:30;box-shadow:0 4px 12px rgba(33,30,26,.12);
+    opacity:0;transition:opacity var(--t-fast) var(--ease-soft),transform var(--t-fast) var(--ease-soft)}
+  body.show-keys [data-key]::after{opacity:1;transform:translateX(-50%) scale(1)}
+  /* corners reveal ABOVE; gear reveals just below, right-aligned */
+  body.show-keys .iconbtn[data-key]::after{top:calc(100% + 7px);left:auto;right:0;transform:scale(1)}
+  body.show-keys .corner[data-key]::after{top:auto;bottom:calc(100% + 7px)}
+  body.show-keys .corner.left[data-key]::after{left:14px;transform:scale(1)}
+  body.show-keys .corner.right[data-key]::after{left:auto;right:14px;transform:scale(1)}
+
+  /* the persistent hint that teaches the trick — faint, centered, mono */
+  .kbdhint{position:fixed;bottom:0;left:50%;transform:translateX(-50%);padding:26px 0;
+    display:inline-flex;align-items:center;gap:7px;font-family:var(--mono);font-size:11px;color:var(--faint);
+    transition:color var(--t-base) var(--ease-soft)}
+  .kbdhint kbd{font-family:var(--mono);font-size:11px;border:1px solid var(--line2);border-radius:5px;
+    padding:1px 6px;background:var(--card);color:var(--muted)}
+  body.show-keys .kbdhint{color:var(--accent)}
+  body.show-keys .kbdhint kbd{border-color:var(--accent);color:var(--accent)}
+
+  /* ───────── started overlay (Enter) ───────── */
+  .started{position:fixed;inset:0;background:var(--paper);display:none;flex-direction:column;
+    align-items:center;justify-content:center;gap:14px;z-index:20;animation:fadeUp var(--t-base) var(--ease-calm) both}
+  .started.on{display:flex}
+  .started .eyebrow{font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+  .started .what{font-size:30px;font-weight:600;letter-spacing:-.02em;color:var(--ink)}
+  .started .back{margin-top:10px;background:none;border:none;color:var(--accent);font-weight:600;font-size:13.5px;cursor:pointer;font-family:var(--ui)}
+</style>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="logo"></span>intentful</div>
+    <button class="iconbtn" title="settings · ⌘," aria-label="settings" data-key="⌘,">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+        <circle cx="12" cy="12" r="3.2"/>
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+      </svg>
+    </button>
+  </header>
+
+  <main>
+    <div class="fieldwrap">
+      <div class="field" id="field">
+        <input id="intent" placeholder="what are you here to do?" autocomplete="off" spellcheck="false" />
+        <span class="ret" id="ret">start <kbd>↵</kbd></span>
+      </div>
+      <!-- history surfaces as quiet autocomplete (recall, not a browsable shelf) -->
+      <div class="ac" id="ac"></div>
+    </div>
+    <div class="result" id="result"></div>
+  </main>
+
+  <button class="corner left" id="debug" data-key="⌘⇧D">debug</button>
+  <div class="kbdhint"><kbd>⌘</kbd> shortcuts</div>
+  <button class="corner right" id="jail" data-key="⌘J">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2z"/><path d="M9 7v10" stroke-dasharray="2 2"/></svg>
+    get out of jail free
+  </button>
+
+  <div class="started" id="started">
+    <div class="eyebrow">focusing on</div>
+    <div class="what" id="startedWhat"></div>
+    <button class="back" id="startedBack">← not yet</button>
+  </div>
+
+<script>
+  // ───── tiny SF-Symbols-ish glyph set (NO emoji anywhere) ─────
+  const G = {
+    sun:'<path d="M12 4V2M12 22v-2M4 12H2M22 12h-2M6 6 4.5 4.5M19.5 19.5 18 18M18 6l1.5-1.5M4.5 19.5 6 18"/><circle cx="12" cy="12" r="4"/>',
+    pencil:'<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+    envelope:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+    calendar:'<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4"/>',
+    hammer:'<path d="M14 6l4 4M3 21l9-9M14 6l3-3 4 4-3 3zM12 12l-2-2"/>',
+    terminal:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>',
+    music:'<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+    book:'<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/>',
+    image:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
+    chat:'<path d="M21 11.5a8.4 8.4 0 0 1-9 8 9.5 9.5 0 0 1-4-1L3 20l1.5-4a8.4 8.4 0 0 1-1-4 8.5 8.5 0 0 1 17 .5z"/>',
+    grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+    plus:'<path d="M12 5v14M5 12h14"/>',
+    globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.5 2.5 15.5 0 18M12 3c-2.5 2.5-2.5 15.5 0 18"/>',
+    close:'<path d="M18 6 6 18M6 6l12 12"/>',
+    check:'<path d="M20 6 9 17l-5-5"/>'
+  };
+  const svg = (d, w=24) => `<svg viewBox="0 0 ${w} ${w}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+
+  // ───── catalog the omni-add types over (apps = glyph stand-in for the real icon) ─────
+  const APPS = [
+    ['Weather','sun'],['Mail','envelope'],['Calendar','calendar'],['Notes','pencil'],['Pages','pencil'],
+    ['Safari','globe'],['Xcode','hammer'],['Terminal','terminal'],['Music','music'],['Spotify','music'],
+    ['Books','book'],['Preview','image'],['Photos','image'],['Messages','chat'],['Figma','grid'],['Slack','chat'],
+  ];
+  const SITES = ['weather.com','buienradar.nl','mail.google.com','docs.google.com','github.com','figma.com',
+    'youtube.com','notion.so','linear.app','wikipedia.org','x.com','localhost'];
+
+  // ───── intent → a sensible starter lane (the rules half, faked for the demo) ─────
+  function shape(text){
+    const t = text.toLowerCase();
+    const mins = (t.match(/(\d+)\s*(m|min|minutes|h|hour|hours)/)||[])[1];
+    const dur = m => ({min:m});
+    if(/weather/.test(t))                       return {min: mins||5,  apps:['Weather'], sites:['weather.com']};
+    if(/mail|email|inbox|reply|respond/.test(t))return {min: mins||30, apps:['Mail','Calendar'], sites:['mail.google.com']};
+    if(/write|memo|draft|essay|blog|doc/.test(t))return {min: mins||45, apps:['Notes'], sites:['docs.google.com']};
+    if(/code|build|ship|bug|refactor|pr\b/.test(t))return {min: mins||60, apps:['Xcode','Terminal'], sites:['github.com']};
+    if(/read|study|learn|research/.test(t))     return {min: mins||30, apps:['Books','Safari'], sites:['wikipedia.org']};
+    if(/design|figma|mock/.test(t))             return {min: mins||45, apps:['Figma'], sites:['figma.com']};
+    return {min: mins||25, apps:['Notes'], sites:['docs.google.com']};
+  }
+  const glyphFor = name => (APPS.find(a=>a[0]===name)||[null,'grid'])[1];
+
+  // ───── state ─────
+  let lane = null;                 // {min, apps:[], sites:[]}
+  const intentEl = document.getElementById('intent');
+  const retEl = document.getElementById('ret');
+  const resultEl = document.getElementById('result');
+
+  function render(){
+    resultEl.innerHTML='';
+    if(!lane){ retEl.classList.remove('on'); return; }
+    retEl.classList.add('on');
+    let i=0;
+    const add = (html, cls='reveal') => {
+      const el=document.createElement('span'); el.className=cls+' reveal'; el.style.animationDelay=(i++*90)+'ms';
+      el.innerHTML=html; resultEl.appendChild(el); return el;
+    };
+    // duration — clickable, opens the preset popover (5 · 15 · 30 · custom)
+    const durWrap=add(`<span class="durwrap"><button class="dur" title="change duration · ⌘D" data-key="⌘D">${lane.min} min</button><div class="durpop"></div></span>`);
+    durWrap.querySelector('.dur').onclick=e=>{ e.stopPropagation(); openDuration(durWrap); };
+    lane.apps.forEach((name,idx)=>{
+      const el=add(`<span class="tile">${svg(G[glyphFor(name)])}</span><button class="x" title="remove">${svg(G.close)}</button>`,'chip');
+      el.querySelector('.x').onclick=()=>{ lane.apps.splice(idx,1); render(); };
+      el.title=name;
+    });
+    lane.sites.forEach((host,idx)=>{
+      const el=add(`<span class="site"><span class="g">${svg(G.globe)}</span>${host}</span><button class="x" title="remove">${svg(G.close)}</button>`,'chip');
+      el.querySelector('.x').onclick=()=>{ lane.sites.splice(idx,1); render(); };
+    });
+    // the omnipotent ＋ — clicking it drops ANOTHER command line, not a grid
+    const addBtn=add(`<button class="add" title="add an app or site · ⌘K" data-key="⌘K">${svg(G.plus)}</button>`);
+    addBtn.querySelector('.add').onclick=e=>{ e.stopPropagation(); openOmni(addBtn); };
+  }
+
+  // ───── duration popover: the same presets the shaping rail had (5 · 15 · 30 · custom) ─────
+  function openDuration(wrap){
+    const pop=wrap.querySelector('.durpop');
+    if(pop.classList.contains('on')){ pop.classList.remove('on'); return; }   // toggle off
+    document.querySelectorAll('.durpop.on').forEach(p=>p.classList.remove('on'));
+    const presets=[5,15,30];
+    pop.innerHTML = presets.map(m=>`<div class="o ${m==lane.min?'sel':''}" data-m="${m}">
+        <span class="mn">${m}</span> min ${m==lane.min?`<span class="tick">${svg(G.check)}</span>`:''}</div>`).join('')
+      + `<div class="custom"><input type="number" min="1" placeholder="${lane.min}" /><span>min</span></div>`;
+    pop.classList.add('on');
+    pop.querySelectorAll('.o').forEach(o=>o.onclick=()=>{ lane.min=+o.dataset.m; render(); });
+    const ci=pop.querySelector('.custom input');
+    ci.onclick=e=>e.stopPropagation();
+    ci.onkeydown=e=>{ if(e.key==='Enter'){ const v=parseInt(ci.value,10); if(v>0){ lane.min=v; render(); } } };
+  }
+
+  // ───── omni-add: the ＋ becomes a second little command field with type-ahead ─────
+  function openOmni(anchor){
+    const wrap=document.createElement('span'); wrap.className='omni reveal';
+    wrap.innerHTML=`<span class="bar">${svg(G.plus,24)}<input placeholder="add an app or site…" /></span><div class="menu"></div>`;
+    anchor.replaceWith(wrap);
+    const input=wrap.querySelector('input'); const menu=wrap.querySelector('.menu');
+    let hl=0, opts=[];
+    function results(q){
+      q=q.trim().toLowerCase();
+      const apps = APPS.filter(a=>a[0].toLowerCase().includes(q)).map(a=>({type:'app',name:a[0],glyph:a[1]}));
+      const sites= SITES.filter(s=>s.includes(q)).map(s=>({type:'site',name:s,glyph:'globe'}));
+      // interleave a little so both kinds are visible
+      return [...apps.slice(0,5), ...sites.slice(0,5)].slice(0,7);
+    }
+    function paint(){
+      const q=input.value;
+      opts=results(q); hl=0;
+      if(!q){ menu.innerHTML=`<div class="empty">type a name — apps & sites both live here</div>`; return; }
+      if(!opts.length){ menu.innerHTML=`<div class="empty">no match — press ↵ to add “${q}” as a site</div>`; return; }
+      menu.innerHTML=opts.map((o,idx)=>`<div class="opt ${idx===0?'hl':''}" data-i="${idx}">
+        <span class="mini">${svg(G[o.glyph])}</span>${o.name}<span class="k">${o.type}</span></div>`).join('');
+      [...menu.querySelectorAll('.opt')].forEach(el=>el.onclick=()=>choose(opts[+el.dataset.i]));
+    }
+    function choose(o){
+      if(!o){ const host=input.value.trim(); if(host) lane.sites.push(host); render(); return; }
+      if(o.type==='app') lane.apps.push(o.name); else lane.sites.push(o.name);
+      render();
+    }
+    input.addEventListener('input',paint);
+    input.addEventListener('keydown',e=>{
+      if(e.key==='ArrowDown'){e.preventDefault();hl=Math.min(hl+1,opts.length-1);hi();}
+      else if(e.key==='ArrowUp'){e.preventDefault();hl=Math.max(hl-1,0);hi();}
+      else if(e.key==='Enter'){e.preventDefault(); choose(opts[hl]); }
+      else if(e.key==='Escape'){ render(); }
+    });
+    function hi(){ [...menu.querySelectorAll('.opt')].forEach((el,idx)=>el.classList.toggle('hl',idx===hl)); }
+    paint(); input.focus();
+  }
+
+  // ───── history surfaces as quiet autocomplete (favourites = pinned saved intents) ─────
+  const HISTORY = [
+    {text:'write the Q3 memo', min:45, fav:true},
+    {text:'ship the onboarding fix', min:60, fav:true},
+    {text:'reply to investor emails', min:30},
+    {text:'review the pricing doc', min:25},
+    {text:'check the weather', min:5},
+    {text:'read the swift concurrency docs', min:30},
+  ];
+  const acEl=document.getElementById('ac');
+  let acOpts=[], acHl=-1;
+
+  function refreshAC(){
+    const q=intentEl.value.trim().toLowerCase();
+    // recall only — never show the whole list on an empty field (you must declare it)
+    acOpts = q ? HISTORY.filter(h=>h.text.includes(q) && h.text!==q).slice(0,4) : [];
+    acHl=-1;
+    if(!acOpts.length){ acEl.classList.remove('on'); acEl.innerHTML=''; return; }
+    acEl.classList.add('on');
+    acEl.innerHTML=acOpts.map((h,i)=>`<div class="row" data-i="${i}">
+      <span class="label">${h.text}</span>${h.fav?'<span class="pin">saved</span>':''}
+      <span class="acdur">${h.min} min</span></div>`).join('');
+    [...acEl.querySelectorAll('.row')].forEach(el=>el.onclick=()=>acChoose(acOpts[+el.dataset.i]));
+  }
+  function acHi(){ [...acEl.querySelectorAll('.row')].forEach((el,i)=>el.classList.toggle('hl',i===acHl)); }
+  function acChoose(h){
+    intentEl.value=h.text; acEl.classList.remove('on'); acOpts=[];
+    // a recalled intent restores its saved shape (here: its duration). In the real
+    // app this is the per-intent LearnedMapping — your exact apps/sites return too.
+    lane=shape(h.text); if(h.min) lane.min=h.min; render(); intentEl.focus();
+  }
+
+  // ───── typing the intent assembles the lane live ─────
+  intentEl.addEventListener('input',()=>{
+    const v=intentEl.value.trim();
+    lane = v ? shape(v) : null;
+    render(); refreshAC();
+  });
+  intentEl.addEventListener('keydown',e=>{
+    const open = acEl.classList.contains('on');
+    if(e.key==='ArrowDown' && open){ e.preventDefault(); acHl=Math.min(acHl+1,acOpts.length-1); acHi(); }
+    else if(e.key==='ArrowUp' && open){ e.preventDefault(); acHl=Math.max(acHl-1,0); acHi(); }
+    else if(e.key==='Escape'){ acEl.classList.remove('on'); }
+    else if(e.key==='Enter'){
+      e.preventDefault();
+      if(open && acHl>=0) acChoose(acOpts[acHl]);    // accept a recalled intent
+      else if(intentEl.value.trim()) start();        // otherwise: declare & go
+    }
+  });
+  document.addEventListener('click',e=>{
+    if(!e.target.closest('.fieldwrap')) acEl.classList.remove('on');
+    if(!e.target.closest('.durwrap')) document.querySelectorAll('.durpop.on').forEach(p=>p.classList.remove('on'));
+    if(!e.target.closest('.omni') && !e.target.closest('.add') && document.querySelector('.omni')) render();
+  });
+
+  // ───── keyboard-first dogma: the field is always focused, so bare keys TYPE the
+  // intent — every command is ⌘-modified. Return = the act (start). Esc = dismiss. ─────
+  document.addEventListener('keydown',e=>{
+    if(e.key==='Escape'){
+      document.querySelectorAll('.durpop.on').forEach(p=>p.classList.remove('on'));
+      acEl.classList.remove('on');
+      if(document.querySelector('.omni')) render();
+      return;
+    }
+    if(!(e.metaKey||e.ctrlKey)) return;
+    document.body.classList.add('show-keys');          // hold ⌘ → reveal the keys
+    const k=e.key.toLowerCase();
+    if(k==='d'){ e.preventDefault(); const w=resultEl.querySelector('.durwrap'); if(w) openDuration(w); }
+    else if(k==='k'){ e.preventDefault(); const a=resultEl.querySelector('.add'); if(a) openOmni(a.closest('.reveal')); }
+    // reserved (no functionality yet): ⌘, settings · ⌘/ shortcut cheat-sheet · ⌘R recall recents
+  });
+  // reveal-on-hold: ⌘ (or Ctrl on non-mac) down shows the badges, up hides them
+  document.addEventListener('keyup',e=>{ if(!(e.metaKey||e.ctrlKey)) document.body.classList.remove('show-keys'); });
+  window.addEventListener('blur',()=>document.body.classList.remove('show-keys'));
+
+  // ───── Enter → start (the whole point: you declared an intent) ─────
+  function start(){
+    document.getElementById('startedWhat').textContent=intentEl.value.trim();
+    document.getElementById('started').classList.add('on');
+  }
+  document.getElementById('startedBack').onclick=()=>document.getElementById('started').classList.remove('on');
+
+  // seed with the canonical example so the page opens "live"
+  intentEl.value='check the weather';
+  lane=shape('check the weather'); render();
+  // (cursor at end, but don't steal focus aggressively on load)
+  setTimeout(()=>intentEl.setSelectionRange(intentEl.value.length,intentEl.value.length),50);
+</script>
+</body>
+</html>

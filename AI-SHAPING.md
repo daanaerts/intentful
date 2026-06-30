@@ -1,7 +1,7 @@
 # AI-driven lane shaping — design (was: feasibility brainstorm)
 
 _Started as a feasibility brainstorm; now worked out into a concrete, code-grounded
-design. Pairs with the inline "shaped this" float in **`mockups/home.html`** (type
+design. Pairs with the inline "shaped this" float (mocked in the retired home; theme-a remake TODO — browse `mockups/gallery.html`) (type
 "check the weather" → the shelf recedes → the lane is shaped inline, no settings
 detour). The enforcement/engine half is in `PLAN.md` / `ENFORCEMENT.md`; this doc
 is only about **how the lane gets built from the typed intent without making the
@@ -116,25 +116,25 @@ signals are passed *in* as plain `[Target]`, keeping the resolver testable).
 
 ## 2. Cold-start app mapping — feasible on-device, with guardrails
 
-**Feasible & cheap (already mostly built):**
-- **kind→lane table** = `basePlan(for:)`. Ships. The refinement is finer-grained
-  *category* resolution (§4) for the long tail, not replacing this.
+> **Update (ADR-0018):** the cold-start refinement below is **behavioural, not an LLM
+> call.** The "LLM-picks-apps step" is retired — apps come from the on-device usage
+> ensemble (`UsagePrior`), not category tags. The famous `basePlan` table is a last-resort
+> floor, not the cold-start answer. See §4 and ADR-0018; the rest of §2 stands.
+
+**Feasible & cheap (already built):**
+- **the behavioural cold-start prior** = `UsagePrior` over `UsageSignals` (§4) — replaces
+  the famous `basePlan` table as the default cold guess. `basePlan(for:)` remains the
+  floor when behaviour is silent.
 - **installed / running / most-used gating** from `AppCatalog` + `Settings.appUsage`.
   If `Weather.app` isn't installed → fall back to Safari (exactly Daan's example).
-  All data we already hold.
+  All data we already hold — and now the ranked spine of the prior.
 - **per-intent learning** (§3) — removes the model from the loop entirely for
   repeat intents. This is the single biggest win and needs **no LLM work**.
 
-**Feasible but needs care (the LLM-picks-apps step):**
-- Asking the on-device model for **bundle IDs** is the trap — they aren't in its
-  training data and it will hallucinate. **Never let the model emit bundle IDs.**
-- **Mitigation = classify into a closed set.** The model returns **category tags**
-  from a fixed `@Generable enum` (mail, browser, editor, …); *we* resolve tags →
-  installed apps against the catalog. Classification-into-a-known-set is far more
-  reliable than free generation. Concrete schema in §4.
-- **Latency budget:** kind+minutes is one call at 0.3–0.8 s. **Add the tags to the
-  same call** — guided generation returns the whole struct at once, so tags cost
-  ~no extra round-trip. A second call would risk doubling latency; don't.
+**Retired (the LLM-picks-apps step — ADR-0018):**
+- The on-device model is **not** asked for apps, bundle IDs, *or* category tags. The
+  signal isn't in the words; behaviour owns the pick. (The bundle-ID-hallucination trap is
+  moot — we never ask.) The model keeps kind + minutes (+ exclusions), which it's good at.
 
 **Deliberately not doing (Daan flagged it):**
 - Auto-restricting to a single app. The lane stays **additive & forgiving** — show
@@ -186,40 +186,48 @@ first; add fuzzy once exact proves out.
 
 ---
 
-## 4. The one LLM call — extend `IntentUnderstanding` with category tags
+## 4. App selection is behavioural, not an LLM call — the two-clock model _(INVERTED — see ADR-0018)_
 
-Keep it **one call**. Extend the existing `@Generable` struct so guided generation
-returns kind + minutes + tags together:
+> **This section originally put the LLM at the centre of app-picking** (classify the
+> intent into category tags, resolve tags → apps). The personalization spike
+> (`eval/personalization/`) + an adversarial audit **overturned that.** The authority is
+> now **ADR-0018**; this section is the design summary. The old category-tag schema is
+> retired.
 
-```swift
-@Generable
-enum AppCategory {            // a closed set the model can ONLY pick from
-    case mail, browser, calendar, notes, editor, terminal,
-         design, spreadsheet, music, reading, none
-}
+**The reframe.** The right app-pick is *unknowable from the words.* "code the parser" →
+Xcode looks right and is dead wrong (the real stack is VSCode + Claude Code). The signal
+is in the person's **behaviour**, not the sentence — so app selection is a **cold-start
+personalization problem, not an NLP problem**, and **no generative model picks the apps.**
+Two clocks:
 
-@Generable
-struct IntentUnderstanding {
-    @Guide(description: "the kind of focus session") var kind: LLMKind
-    @Guide(description: "planned length in minutes; 0 if none stated") var minutes: Int
-    @Guide(description: "tool categories this intent needs, most relevant first")
-    var categories: [AppCategory]
-}
-```
+- **Cold start (first sighting)** → the **behavioural ensemble prior** (`UsagePrior`,
+  pure `IntentfulCore`): a keyword→category read of the words (`CategoryInference`, *not*
+  the LLM) → the user's most-used **installed** apps in that category, ranked by an
+  ensemble of `kMDItemUseCount` + `kMDItemLastUsedDate` recency + currently-running +
+  our activation counter (`Settings.appUsage`). On Daan's machine this is VSCode 162 ≫
+  Xcode 14 — the trap dies cold, zero sessions, zero LLM. The system reader is
+  `IntentfulIntelligence/UsageSignals.swift`; it hands the resolver pure `[UsageCandidate]`
+  data, and the resolver swaps the famous base table for these only when nothing learned
+  applies (`LaneSource.coldStartUsage`). The famous base table is now a *last-resort floor*
+  (the spike showed it actively hurts as a default), not the cold-start answer.
+- **Repeats** → the watch-loop (§3): replay the lane the user **confirmed**, converging to
+  zero edits by sighting 2–3. A learned correction always wins over the cold prior.
 
-**Resolution (rules, in the resolver):** a static `AppCategory → [candidate
-bundle-id / name]` table, intersected with `AppCatalog.installed()`, then ranked by
-`runningApps()` → `appUsage` → catalog order. The model never sees or emits a
-bundle ID; it only classifies into 11 fixed buckets. `none` lets it abstain.
+**What the one LLM call keeps.** `IntentUnderstanding` stays **kind + minutes only** (plus
+exclusions later — "no slack") — the fields where the signal really is in the words. The
+model **never names an app.** (An optional first-party *encoder*, Apple `NLEmbedding` —
+not a generative model — is a ~11% repeat-matching booster, deferred until the replay log
+proves it's worth it.)
 
-**Always request, lazily use:** the call returns tags every time (free — same
-round-trip), but the resolver only *uses* layer 5 when layers 1–4 came back thin
-(cold start). For a repeat intent, tags are computed and ignored — that's fine.
+**Failure mode (unchanged):** model slow/unavailable → `prepareInstant`'s rules + learned +
+cold-start-prior lane is already on screen; we simply never upgrade the kind/duration. The
+inline shape **never blocks on the model** — same `raceWithTimeout(2.0)` guarantee as
+`begin()`/`refineShaping`.
 
-**Failure mode (unchanged rule):** model slow/unavailable → `prepareInstant`'s
-rules+learned lane is already on screen; we simply never upgrade it. The inline
-shape **never blocks on the model** — same full-fallback guarantee as today, and
-the same `raceWithTimeout(2.0)` ceiling `begin()`/`refineShaping` already use.
+**Measuring it (Rung 4).** Every shaped session writes a private, on-device
+`SessionLogEntry` (`PersistedState.sessionLog`, never transmitted); `intentful export-log`
+→ `eval/personalization/replay.py` replays it through the spike harness to keep the method
+honest on real data. See ADR-0018 for the falsifiers this answers.
 
 ---
 

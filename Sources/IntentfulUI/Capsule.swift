@@ -38,9 +38,9 @@ public struct CapsuleHUD: View {
         ZStack {
             Circle().stroke(.white.opacity(0.16), lineWidth: 3.5)
             Circle().trim(from: 0, to: max(0.04, min(1, fraction)))
-                .stroke(Theme.accent, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                .stroke(Theme.accentBright, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-            Text(vm.timeLabel).font(Theme.ui(9, .bold)).foregroundStyle(.white)
+            Text(vm.timeLabel).font(Theme.mono(9, .semibold)).foregroundStyle(.white)
                 .minimumScaleFactor(0.6).lineLimit(1)
         }
         .frame(width: 30, height: 30)

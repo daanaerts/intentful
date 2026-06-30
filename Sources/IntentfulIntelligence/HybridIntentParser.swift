@@ -25,22 +25,26 @@ public actor HybridIntentParser {
     private let rules = RuleBasedIntentParser()
     public init() {}
 
-    public func prepare(_ text: String, learned: [LearnedMapping] = []) async -> (Intent, Plan) {
-        let lane = await shape(text, learned: learned)
+    public func prepare(_ text: String, learned: [LearnedMapping] = [],
+                        usageCandidates: [UsageCandidate] = []) async -> (Intent, Plan) {
+        let lane = await shape(text, learned: learned, usageCandidates: usageCandidates)
         return (lane.intent, lane.plan)
     }
 
     /// Synchronous rules+learned preparation — no LLM, so it returns instantly.
     /// Used to paint the shaping screen the moment the user taps "start in ten";
     /// the async `prepare` can then quietly refine the kind/lane in the background.
-    public nonisolated static func prepareInstant(_ text: String, learned: [LearnedMapping] = []) -> (Intent, Plan) {
-        let lane = shapeInstant(text, learned: learned)
+    public nonisolated static func prepareInstant(_ text: String, learned: [LearnedMapping] = [],
+                                                  usageCandidates: [UsageCandidate] = []) -> (Intent, Plan) {
+        let lane = shapeInstant(text, learned: learned, usageCandidates: usageCandidates)
         return (lane.intent, lane.plan)
     }
 
     /// The full async shape: LLM corrects kind + duration, then the layered resolver
-    /// builds the lane and reports its confidence/source. (AI-SHAPING §1.)
-    public func shape(_ text: String, learned: [LearnedMapping] = []) async -> ShapedLane {
+    /// builds the lane and reports its confidence/source. (AI-SHAPING §1.) The cold-
+    /// start usage prior (`usageCandidates`) grounds the first guess in behaviour.
+    public func shape(_ text: String, learned: [LearnedMapping] = [],
+                      usageCandidates: [UsageCandidate] = []) async -> ShapedLane {
         var intent = rules.parse(text)
 
         // Let the model correct the kind (rules over-trigger on keywords like
@@ -49,20 +53,24 @@ public actor HybridIntentParser {
             intent.kind = map(u.kind)
             if u.minutes > 0 { intent.plannedDuration = TimeInterval(u.minutes * 60) }
         }
-        return Self.resolveLane(intent, learned: learned)
+        return Self.resolveLane(intent, learned: learned, usageCandidates: usageCandidates)
     }
 
     /// Synchronous rules+learned shape — no LLM, returns instantly with confidence.
     /// The inline "shaped this" float paints this first; `shape` then refines it.
-    public nonisolated static func shapeInstant(_ text: String, learned: [LearnedMapping] = []) -> ShapedLane {
-        resolveLane(RuleBasedIntentParser().parse(text), learned: learned)
+    public nonisolated static func shapeInstant(_ text: String, learned: [LearnedMapping] = [],
+                                                usageCandidates: [UsageCandidate] = []) -> ShapedLane {
+        resolveLane(RuleBasedIntentParser().parse(text), learned: learned, usageCandidates: usageCandidates)
     }
 
     /// Build the lane for an (already-classified) intent: rules base → layered
-    /// learned overlay (per-kind, then per-intent exact/fuzzy) → confidence.
-    private nonisolated static func resolveLane(_ intent: Intent, learned: [LearnedMapping]) -> ShapedLane {
+    /// learned overlay (per-kind, then per-intent exact/fuzzy) → cold-start usage
+    /// prior (when nothing learned applies) → confidence.
+    private nonisolated static func resolveLane(_ intent: Intent, learned: [LearnedMapping],
+                                                usageCandidates: [UsageCandidate]) -> ShapedLane {
         let base = RuleBasedIntentParser().basePlan(for: intent)
-        let r = LearnedLookup.resolve(base: base, kind: intent.kind, summary: intent.summary, learned: learned)
+        let r = LearnedLookup.resolve(base: base, kind: intent.kind, summary: intent.summary,
+                                      learned: learned, usageCandidates: usageCandidates)
         return ShapedLane(intent: intent, plan: r.plan, confidence: r.confidence, source: r.source)
     }
 

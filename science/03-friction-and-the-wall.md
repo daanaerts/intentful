@@ -1,13 +1,16 @@
 # 03 · Friction, and the wall
 
-*What happens when you reach for something outside your intent. intentful makes the
-intensity a dial the user sets: **gentle reminder → friction (a warm timed pause) →
-hard block (a wall)**, plus a standing "always block" list for known rabbit-holes. The
-science strongly favors the middle for most people — and validates the wall as an
-opt-in commitment device for the few who choose it.*
+*What happens when you reach for something outside your intent. **As of ADR-0017 this is
+no longer a user dial** — it's three deterministic zones by list-membership: **open**
+(your always-open + the session's apps) → **one breath** (everything else off-lane: an
+~8s pause, then it opens) → **wall** (the apps/sites on your **block list**: shut for the
+whole session). The science below is what drove that shape: a short escapable pause is
+the most evidence-backed mechanism for the gray middle, and the wall is validated **as a
+self-chosen commitment device** — which is exactly what a self-built block list is.*
 
-**Backs:** the "When you veer off-path" setting; the 30s / 90s pause timings; the
-always-allow / suspend / block standing rules; Companion vs Gate.
+**Backs:** the three-zone `decide()` (ADR-0017); the **8s** one-breath timing (the *one
+sec* breath, not the retired 30/90s adages); the two curated standing lists (always
+allowed / block list); Companion vs Gate.
 
 ---
 
@@ -46,14 +49,14 @@ Bryan, Karlan & Nelson, 2010) shows pre-committed restrictions change behavior f
 those who adopt them. This is the honest case *for* the hard-block tier and the
 always-block list — **when the user chooses it for themselves.**
 
-## The dial, mapped to evidence
-- **Gentle reminder** — lowest reactance, lowest friction; good default for low-risk drift.
-- **Friction (warm pause, 30s standard / 90s rabbit-hole)** — the *one sec* sweet spot. The recommended default for most users and most apps. Pair with a prominent escape.
-- **Hard block (the wall)** — opt-in, framed as *you binding your own future self*, ideally not trivially flippable mid-session. Best reserved for the user's explicitly-designated rabbit-holes.
+## The three zones, mapped to evidence (ADR-0017 — fixed behavior, not a dial)
+- **open** — your always-open list + the session's apps. No friction; the right thing is the easy thing.
+- **one breath (~8s, then it opens)** — the gray middle: anything off-lane you didn't forbid. This is the *one sec* sweet spot — a **short** breath, which is what the study actually used (the old 30/90s were adages, not findings). The **escape is the hero**, the time-delay does real work, the reflective line is incidental (see the dismantling below).
+- **wall (block list — shut for the session)** — the hard block, **but only ever for the list the user built themselves.** Framed as *you binding your own future self* (Ariely 2002); un-flippable mid-break, so it actually commits. This is the evidence-endorsed use of the wall — *self-chosen* restriction reads completely differently from imposed restriction (reactance, below). Why a fixed wall and not a dial: **autonomy lives in which apps you put on the block list, not in tuning friction seconds** — and list-authorship is the self-chosen property that neutralizes reactance (so the *word* "block" is fine; what matters is that the user authored the list).
 
 ## In-app nudge copy (candidates)
-- On the friction screen: a calm line + a big **"Close it, back to ___"** button (escape is the hero), and a quiet "open anyway" beneath.
-- For hard block: *"You asked this one to stay shut this session."* (self-authored, not scolding.)
+- One-breath screen: the **hero is the escape** — a big **"← back to {intent}"**; the **"open anyway" button breathes while disabled** for the 8s, then enables (the time-delay made visible); a quiet **"is this part of {intent}?"** subtitle (never the hero).
+- The wall: *"you asked to keep this shut."* — self-authored, present, no shame. **Name the list "block list"** (plain, honest, matches how people think) — but keep the *in-the-moment* wall copy warm like this, never a punitive red "BLOCKED". Never recovery/addict framing ("done with these"/"quit") — that centers the craving, not the capable adult curating their tools. ("blacklist" stays out — jargon.)
 
 ## Caveats / honesty flags
 - **Reactance is real.** A *threatened freedom* makes the forbidden thing more

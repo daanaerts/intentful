@@ -60,14 +60,14 @@ public struct BlockToastView: View {
                 Button("just 5 min", action: onIndulge).buttonStyle(AmbientButtonStyle())
                 Spacer(minLength: 0)
             }
-            // "make it stick" — promote this app to a standing rabbit-hole (the strong
-            // warm pause, every session). Quiet, secondary; born at the moment you feel the pull.
+            // "make it stick" — add this app to the block list (a wall, every session).
+            // Quiet, secondary; born at the moment you feel the pull. (ADR-0017.)
             Button(action: onAlwaysBlock) {
-                Label("always slow this down", systemImage: "tortoise")
+                Label("add to block list", systemImage: "minus.circle")
                     .font(Theme.ui(11.5, .medium)).foregroundStyle(.secondary)
             }
             .buttonStyle(.plain).handCursor()
-            .help("Make \(targetName) a rabbit-hole — slowed every session")
+            .help("Block \(targetName) — shut every session")
         }
         .padding(13)
         .frame(width: 340, alignment: .leading)

@@ -1,8 +1,10 @@
 import SwiftUI
 import IntentfulCore
 
-/// What you see when you reach for something outside this session's lane.
-/// A warm, graduated pause that mirrors your own intent back — never a wall.
+/// DEPRECATED (ADR-0017): the live block surface is the notch **island**
+/// (`IslandView` blocking state in `Island.swift`) — gray one-breath + the set-aside
+/// wall. This full-screen interstitial is a bypassed legacy/snapshot variant; its copy
+/// is kept roughly aligned to the locked voice but it is not what users see.
 public struct FrictionInterstitialView: View {
     public enum Intensity { case standard, kryptonite }
 
@@ -56,9 +58,7 @@ public struct FrictionInterstitialView: View {
                              tint: AnyShapeStyle(Theme.accent),
                              track: .primary.opacity(0.12), ink: .primary)
                     .frame(width: 108, height: 108)
-                Text(intensity == .kryptonite
-                     ? "take a breath — this one's a rabbit hole for you"
-                     : "it'll open on its own in a moment")
+                Text("is this part of what you're here for?")
                     .font(Theme.ui(13)).foregroundStyle(.secondary)
             }
 
@@ -72,10 +72,10 @@ public struct FrictionInterstitialView: View {
             // born at the pull: make this a standing rabbit-hole (slowed every session).
             if offerAlwaysBlock {
                 VStack(spacing: 7) {
-                    Text("slow \(targetName) every session?")
+                    Text("block \(targetName) every session?")
                         .font(Theme.ui(12)).foregroundStyle(.secondary)
                     Button(action: onAlwaysBlock) {
-                        Label("always slow this down", systemImage: "tortoise")
+                        Label("add to block list", systemImage: "minus.circle")
                     }
                     .buttonStyle(AmbientButtonStyle())
                 }

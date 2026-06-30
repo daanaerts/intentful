@@ -9,18 +9,41 @@ import IntentfulCore
 public struct IslandBlock: Identifiable {
     public let id = UUID()
     public let target: Target
-    public let lead: String
-    public let guide: String
-    public let offerAlwaysBlock: Bool
-    public let onAllow: () -> Void
-    public let onIndulge: () -> Void
-    public let onAlwaysBlock: () -> Void
-    public init(target: Target, lead: String, guide: String, offerAlwaysBlock: Bool,
-                onAllow: @escaping () -> Void, onIndulge: @escaping () -> Void,
-                onAlwaysBlock: @escaping () -> Void) {
-        self.target = target; self.lead = lead; self.guide = guide
-        self.offerAlwaysBlock = offerAlwaysBlock
-        self.onAllow = onAllow; self.onIndulge = onIndulge; self.onAlwaysBlock = onAlwaysBlock
+    public let intent: String        // for the escape-hero "← back to {intent}" + the quiet question
+    public let lead: String          // "youtube" — the app/site name
+    public let guide: String         // gray: "is this part of …?"  ·  wall: "you asked to keep this shut"
+    public let isWall: Bool          // true = the wall (set aside / not this session): no open button
+    public let breathSeconds: Int    // gray one-breath countdown (the breathing-disabled open); ignored when isWall
+    public let offerSetAside: Bool   // gray only: offer the born-at-pull "set this aside" promote
+    public let onOpen: () -> Void    // gray: open it anyway (enabled only after the breath)
+    public let onSetAside: () -> Void
+    public let onBack: () -> Void    // the escape-hero — dismiss the notice; the app stays parked
+    public init(target: Target, intent: String, lead: String, guide: String,
+                isWall: Bool, breathSeconds: Int = 0, offerSetAside: Bool = false,
+                onOpen: @escaping () -> Void = {}, onSetAside: @escaping () -> Void = {},
+                onBack: @escaping () -> Void = {}) {
+        self.target = target; self.intent = intent; self.lead = lead; self.guide = guide
+        self.isWall = isWall; self.breathSeconds = breathSeconds; self.offerSetAside = offerSetAside
+        self.onOpen = onOpen; self.onSetAside = onSetAside; self.onBack = onBack
+    }
+}
+
+/// The spawn-fork payload (MCP-GATE Phase 1) — a new thread wants to spawn while a
+/// session is running. Runtime-only (carries closures), single-slot like `IslandBlock`.
+/// "now" proceeds with zero penalty (parallelism untouched); "later" keeps the idea.
+public struct IslandFork: Identifiable {
+    public let id = UUID()
+    public let taskSummary: String   // the thing that wants to spawn (Claude-sent / app name)
+    public let intent: String        // the active focus, for "focusing on {intent}"
+    public let keptCount: Int        // already kept this session — the trust-by-return demonstration
+    public let confirmed: Bool       // post-"later" acknowledgment ("kept · it comes back"), then collapse
+    public let onNow: () -> Void     // proceed — zero penalty, the reactive default
+    public let onLater: () -> Void   // keep it for later (→ engine.keep), stay put
+    public init(taskSummary: String, intent: String, keptCount: Int, confirmed: Bool = false,
+                onNow: @escaping () -> Void = {}, onLater: @escaping () -> Void = {}) {
+        self.taskSummary = taskSummary; self.intent = intent; self.keptCount = keptCount
+        self.confirmed = confirmed
+        self.onNow = onNow; self.onLater = onLater
     }
 }
 
@@ -36,7 +59,7 @@ public struct IslandBlock: Identifiable {
 // This is the pure view (explicit data → snapshot-friendly). The morphing NSPanel
 // host + live wiring land in a follow-up; for now the controller can force a mode.
 public struct IslandView: View {
-    public enum Mode: Equatable { case collapsed, more, blocking }
+    public enum Mode: Equatable { case collapsed, more, blocking, fork }
 
     let mode: Mode
     // header
@@ -45,11 +68,13 @@ public struct IslandView: View {
     let minutesLeft: String       // "29m left" (expanded header)
     let time: String              // "25m" (compact — collapsed notch ear)
     let elapsedLabel: String      // "16 of 45 min" (reserved; bar carries it now)
-    // block payload
+    // block payload (ADR-0017)
     let appTarget: Target
-    let lead: String              // "steam can wait"
-    let guide: String             // "it'll keep till you're done — you're 16 min in"
-    let offerAlwaysBlock: Bool
+    let lead: String              // "youtube" — the app/site name
+    let guide: String             // gray: "is this part of …?"  ·  wall: "you asked to keep this shut"
+    let isWall: Bool              // true = the wall (no open button); false = the gray one-breath
+    let breathSeconds: Int        // gray countdown for the breathing-disabled "open anyway"
+    let offerSetAside: Bool       // gray only: the born-at-pull "set this aside"
     /// When on a notched display: clamp the collapsed pill to the notch and give
     /// every state a square TOP / rounded BOTTOM (so it hangs from / merges with the
     /// notch). Off → a fully-rounded floating pill (external / non-notched Macs).
@@ -59,33 +84,44 @@ public struct IslandView: View {
     /// dormant — empty grey ring, "off" instead of a countdown, and a "start
     /// intentful session" prompt on hover — but it stays pinned to the notch.
     let active: Bool
+    // fork payload (MCP-GATE Phase 1)
+    let taskSummary: String       // the thing that wants to spawn (Claude-sent / app name)
+    let keptCount: Int            // already kept this session — the trust-by-return demonstration
+    let forkConfirmed: Bool       // post-"later" acknowledgment state
     // actions
     var onPause: () -> Void
     var onCancel: () -> Void
     var onDone: () -> Void
-    var onAllow: () -> Void
-    var onIndulge: () -> Void
-    var onAlwaysBlock: () -> Void
+    var onOpen: () -> Void
+    var onSetAside: () -> Void
+    var onBack: () -> Void
     var onOpenApp: () -> Void   // tap anywhere that isn't a button → open intentful
+    var onNow: () -> Void       // fork: proceed — zero penalty, parallelism untouched
+    var onLater: () -> Void     // fork: keep it for later (→ engine.keep), stay put
 
     public init(mode: Mode, intent: String, progress: Double, minutesLeft: String,
                 time: String = "",
                 elapsedLabel: String = "",
                 appTarget: Target = .app(bundleID: "", name: ""),
-                lead: String = "", guide: String = "", offerAlwaysBlock: Bool = true,
+                lead: String = "", guide: String = "",
+                isWall: Bool = false, breathSeconds: Int = 8, offerSetAside: Bool = false,
                 clamped: Bool = false, notchSize: CGSize = .zero, active: Bool = true,
+                taskSummary: String = "", keptCount: Int = 0, forkConfirmed: Bool = false,
                 onPause: @escaping () -> Void = {}, onCancel: @escaping () -> Void = {},
                 onDone: @escaping () -> Void = {},
-                onAllow: @escaping () -> Void = {}, onIndulge: @escaping () -> Void = {},
-                onAlwaysBlock: @escaping () -> Void = {}, onOpenApp: @escaping () -> Void = {}) {
+                onOpen: @escaping () -> Void = {}, onSetAside: @escaping () -> Void = {},
+                onBack: @escaping () -> Void = {}, onOpenApp: @escaping () -> Void = {},
+                onNow: @escaping () -> Void = {}, onLater: @escaping () -> Void = {}) {
         self.mode = mode; self.intent = intent; self.progress = progress
         self.minutesLeft = minutesLeft; self.time = time; self.elapsedLabel = elapsedLabel
         self.appTarget = appTarget; self.lead = lead; self.guide = guide
-        self.offerAlwaysBlock = offerAlwaysBlock
+        self.isWall = isWall; self.breathSeconds = breathSeconds; self.offerSetAside = offerSetAside
         self.clamped = clamped; self.notchSize = notchSize; self.active = active
+        self.taskSummary = taskSummary; self.keptCount = keptCount; self.forkConfirmed = forkConfirmed
         self.onPause = onPause; self.onCancel = onCancel; self.onDone = onDone
-        self.onAllow = onAllow; self.onIndulge = onIndulge; self.onAlwaysBlock = onAlwaysBlock
+        self.onOpen = onOpen; self.onSetAside = onSetAside; self.onBack = onBack
         self.onOpenApp = onOpenApp
+        self.onNow = onNow; self.onLater = onLater
     }
 
     public var body: some View {
@@ -96,7 +132,7 @@ public struct IslandView: View {
                     .transition(.opacity)
             }
         }
-        .frame(width: mode == .collapsed ? nil : Self.expandedWidth)
+        .frame(width: mode == .collapsed ? nil : contentWidth)
         .background(Theme.island, in: islandShape)
         .overlay(islandShape.stroke(.white.opacity(0.10)))
         .shadow(color: .black.opacity(0.35), radius: 16, y: 8)
@@ -107,6 +143,10 @@ public struct IslandView: View {
     }
 
     static let expandedWidth: CGFloat = 332
+    static let breathWidth: CGFloat = 372   // the gray one-breath grows wider — the intent is the anchor
+    /// The gray one-breath blocking surface is deliberately the largest state: a reach you didn't
+    /// plan is where the intent should fill the view. The wall + the rest keep the compact width.
+    private var contentWidth: CGFloat { (mode == .blocking && !isWall) ? Self.breathWidth : Self.expandedWidth }
     static let notchEar: CGFloat = 52   // each side region beside the notch (symmetric → gap stays centred)
     private var radius: CGFloat { mode == .collapsed ? 23 : 26 }
     /// Notch-clamped: square top corners (flush to the screen edge), rounded bottom.
@@ -159,7 +199,60 @@ public struct IslandView: View {
 
     // MARK: extended content (below the bar) — fades in
     @ViewBuilder private var ext: some View {
-        if mode == .more { moreExt } else { blockExt }
+        if mode == .more { moreExt } else if mode == .fork { forkExt } else { blockExt }
+    }
+
+    // fork (MCP-GATE Phase 1): a new thread wants to spawn while you're focusing.
+    // "now" is the zero-penalty default (ignoring auto-dismisses == now — brain_fry
+    // design-impl 1: tax the reactive, never the intentional); "later" keeps the idea.
+    @ViewBuilder private var forkExt: some View {
+        if forkConfirmed { forkConfirmExt } else { forkChoiceExt }
+    }
+
+    // The choice: now (zero-penalty default) or later (keep it).
+    private var forkChoiceExt: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                Text("focusing on").font(Theme.ui(11, .semibold)).foregroundStyle(.white.opacity(0.45))
+                Text(intent).font(Theme.ui(11, .semibold)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                Spacer(minLength: 8)
+                if keptCount > 0 {
+                    Text("\(keptCount) kept").font(Theme.ui(10.5, .semibold)).foregroundStyle(.white.opacity(0.4))
+                }
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text("new thread.").font(Theme.ui(20, .bold)).foregroundStyle(.white)
+                if !taskSummary.isEmpty {
+                    Text(taskSummary).font(Theme.ui(13)).foregroundStyle(.white.opacity(0.6))
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Text("now, or later?").font(Theme.ui(12.5)).foregroundStyle(.white.opacity(0.55))
+            HStack(spacing: 9) {
+                Button(action: onNow)   { Text("now →") }.buttonStyle(IslandChip(primary: true))
+                Button(action: onLater) { Text("later") }.buttonStyle(IslandChip())
+            }
+        }
+        .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 15)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // The "later" acknowledgment — names the reliable return (never relief / Zeigarnik),
+    // so the brain learns it can let go of the chase (brain_fry §5). Auto-collapses.
+    private var forkConfirmExt: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 7) {
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 14)).foregroundStyle(Theme.accentBright)
+                Text("kept.").font(Theme.ui(16, .bold)).foregroundStyle(.white)
+                Spacer(minLength: 8)
+                if keptCount > 0 {
+                    Text("\(keptCount) kept").font(Theme.ui(10.5, .semibold)).foregroundStyle(.white.opacity(0.4))
+                }
+            }
+            Text("it comes back when you wrap up.").font(Theme.ui(12.5)).foregroundStyle(.white.opacity(0.6))
+        }
+        .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 15)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // hover: when a session runs, caption + intent + the three actions; when dormant,
@@ -179,8 +272,9 @@ public struct IslandView: View {
             // never reflows the centred row — applied OUTSIDE the button so its proven
             // hover-grow is untouched.
             HStack(spacing: 8) {
-                IconExpandButton(icon: .pause, label: "pause", action: onPause).frame(width: 70)
-                IconExpandButton(icon: .cancel, label: "cancel", action: onCancel).frame(width: 78)
+                // "step away" — never "pause" (ADR-0012, hard rule); matches the FocusView control.
+                IconExpandButton(icon: .pause, label: "step away", action: onPause).frame(width: 104)
+                IconExpandButton(icon: .cancel, label: "stop", action: onCancel).frame(width: 70)
                 IconExpandButton(icon: .done, label: "done", primary: true, action: onDone).frame(width: 70)
             }
         }
@@ -205,8 +299,14 @@ public struct IslandView: View {
         .frame(maxWidth: .infinity)
     }
 
-    // blocking: warm guide + contain-the-lapse options
-    private var blockExt: some View {
+    // blocking (ADR-0017): the wall (block list — no open) or the gray one-breath
+    // (escape is the hero; "open anyway" breathes, disabled, for the countdown).
+    @ViewBuilder private var blockExt: some View {
+        if isWall { wallBlock } else { grayBreathBlock }
+    }
+
+    // The wall: compact. Nothing to open — only the calm way back.
+    private var wallBlock: some View {
         VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 10) {
                 AppIcon(target: appTarget)
@@ -217,21 +317,109 @@ public struct IslandView: View {
                     Text(guide).font(Theme.ui(12)).foregroundStyle(.white.opacity(0.6)).lineLimit(2)
                 }
             }
-            HStack(spacing: 8) {
-                Button("allow this session", action: onAllow).buttonStyle(IslandChip())
-                Button("just 5 min", action: onIndulge).buttonStyle(IslandChip())
-            }
-            if offerAlwaysBlock {
-                Button(action: onAlwaysBlock) {
-                    Label("always slow this down", systemImage: "tortoise")
-                        .font(Theme.ui(11, .medium)).foregroundStyle(.white.opacity(0.5))
-                }
-                .buttonStyle(.plain)
-                .frame(maxWidth: .infinity)
-            }
+            backHero
         }
         .padding(.horizontal, 15).padding(.top, 11).padding(.bottom, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // The gray one-breath, deliberately LARGE: the intent is the anchor (what you're actually
+    // here for), the reflective question names the app and stays quiet (science: the escape +
+    // delay do the work, not the message), the escape is the filled hero, and "open anyway"
+    // breathes-disabled for the breath, then enables.
+    private var grayBreathBlock: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(spacing: 11) {
+                AppIcon(target: appTarget)
+                    .frame(width: 38, height: 38)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(lead).font(Theme.ui(15, .bold)).foregroundStyle(.white)
+                    Text("off your path right now").font(Theme.ui(11.5)).foregroundStyle(.white.opacity(0.5))
+                }
+                Spacer(minLength: 0)
+            }
+            // the intent — the visual anchor
+            VStack(alignment: .leading, spacing: 2) {
+                Text("focusing on").font(Theme.ui(11, .semibold)).foregroundStyle(.white.opacity(0.45))
+                Text(intent).font(Theme.ui(21, .bold)).foregroundStyle(.white)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
+            // the reflective question — quiet subtitle (names the app; "this" = the intent above)
+            Text(guide).font(Theme.ui(12.5)).foregroundStyle(.white.opacity(0.55)).lineLimit(2)
+            backHero
+            BreathOpenButton(seconds: breathSeconds, action: onOpen)
+            if offerSetAside {
+                Button(action: onSetAside) {
+                    Text("add to block list")
+                        .font(Theme.ui(11, .medium)).foregroundStyle(.white.opacity(0.5))
+                }
+                .buttonStyle(.plain).frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.horizontal, 17).padding(.top, 14).padding(.bottom, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // The escape-hero — a prominent, filled "← back to what you're doing".
+    private var backHero: some View {
+        Button(action: onBack) {
+            Text(intent.isEmpty ? "← okay" : "← back to “\(intent)”")
+                .font(Theme.ui(12.5, .semibold)).foregroundStyle(Theme.onAccentBright)
+                .lineLimit(1).truncationMode(.tail)
+                .padding(.horizontal, 14).frame(height: 32).frame(maxWidth: .infinity)
+                .background(Theme.accentBright, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// The gray-zone "open anyway" button: disabled and gently *breathing* for the full
+/// pause (ADR-0017 ≈ 8s, one deep breath), then it enables. The breath IS the friction
+/// (the *one sec* time-delay made visible); the escape beside it is the hero. Honors
+/// reduce-motion (no pulse, just a static disabled→enabled). Self-contained countdown.
+struct BreathOpenButton: View {
+    let seconds: Int
+    let action: () -> Void
+    @State private var remaining: Int
+    @State private var breathing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(seconds: Int, action: @escaping () -> Void) {
+        self.seconds = seconds; self.action = action
+        _remaining = State(initialValue: max(0, seconds))
+    }
+
+    private var ready: Bool { remaining <= 0 }
+
+    var body: some View {
+        Button(action: { if ready { action() } }) {
+            Text(ready ? "open anyway" : "open anyway · \(remaining)s")
+                .font(Theme.ui(12.5, .semibold))
+                .foregroundStyle(.white.opacity(ready ? 0.9 : 0.4))
+                .padding(.horizontal, 14).frame(height: 30).frame(maxWidth: .infinity)
+                .background(.white.opacity(ready ? 0.14 : 0.06), in: Capsule())
+                .overlay(Capsule().stroke(.white.opacity(ready ? 0.18 : 0.10)))
+                .scaleEffect(breathing ? 1.025 : 0.985)
+        }
+        .buttonStyle(.plain)
+        .disabled(!ready)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 2).repeatForever(autoreverses: true), value: breathing)
+        .onAppear {
+            if !reduceMotion { breathing = true }
+            tick()
+        }
+    }
+
+    // A 1s self-driving countdown. (No Date.now in the view — a plain repeating Timer.)
+    private func tick() {
+        guard remaining > 0 else { return }
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { t in
+            Task { @MainActor in
+                if remaining > 0 { remaining -= 1 }
+                if remaining <= 0 { t.invalidate() }
+            }
+        }
     }
 }
 
@@ -325,7 +513,8 @@ struct IslandHost: View {
     var onSize: (CGSize) -> Void
 
     private var mode: IslandView.Mode {
-        if vm.islandBlock != nil { return .blocking }
+        if vm.islandBlock != nil { return .blocking }   // the wall/breath wins ties
+        if vm.islandFork  != nil { return .fork }
         return hover.hovering ? .more : .collapsed
     }
     // The island is always pinned to the notch; this just switches its look between a
@@ -348,15 +537,19 @@ struct IslandHost: View {
 
     var body: some View {
         let b = vm.islandBlock
+        let f = vm.islandFork
         IslandView(
             mode: mode, intent: title, progress: progress,
             minutesLeft: "\(vm.timeLabel) left", time: vm.timeLabel,
             appTarget: b?.target ?? .app(bundleID: "", name: ""),
-            lead: b?.lead ?? "", guide: b?.guide ?? "", offerAlwaysBlock: b?.offerAlwaysBlock ?? true,
+            lead: b?.lead ?? "", guide: b?.guide ?? "",
+            isWall: b?.isWall ?? false, breathSeconds: b?.breathSeconds ?? 8, offerSetAside: b?.offerSetAside ?? false,
             clamped: clamped, notchSize: notchSize, active: active,
+            taskSummary: f?.taskSummary ?? "", keptCount: f?.keptCount ?? 0, forkConfirmed: f?.confirmed ?? false,
             onPause: { vm.takeBreak() }, onCancel: { vm.cancel() }, onDone: { vm.done() },
-            onAllow: { b?.onAllow() }, onIndulge: { b?.onIndulge() }, onAlwaysBlock: { b?.onAlwaysBlock() },
-            onOpenApp: onOpenApp)
+            onOpen: { b?.onOpen() }, onSetAside: { b?.onSetAside() }, onBack: { b?.onBack() },
+            onOpenApp: onOpenApp,
+            onNow: { f?.onNow() }, onLater: { f?.onLater() })
         .fixedSize()
         .animation(.spring(response: 0.40, dampingFraction: 0.82), value: mode)
         .animation(.easeInOut(duration: 0.25), value: active)
@@ -431,11 +624,17 @@ public final class MorphingIslandController {
                               width: s.width, height: s.height), display: true)
     }
 
-    /// Bring intentful forward — the session screen (the intent for this session).
-    static func openApp() {
+    /// Bring intentful forward — the session screen. We may be a hidden accessory after a
+    /// ⌘Q (menu-bar/notch resident, ADR-0019), so restore the regular policy first. If the
+    /// window is merely ordered-out it's still in `windows` → re-show it; if it was closed
+    /// (destroyed), ask the SwiftUI layer to recreate it via `.intentfulReveal`.
+    public static func openApp() {
+        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         if let w = NSApp.windows.first(where: { $0.canBecomeMain && !($0 is NSPanel) }) {
             w.makeKeyAndOrderFront(nil)
+        } else {
+            NotificationCenter.default.post(name: .intentfulReveal, object: nil)
         }
     }
 

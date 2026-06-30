@@ -160,38 +160,53 @@ public final class AppActivationWatcher {
         guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
               let bundleID = app.bundleIdentifier,
               bundleID != Bundle.main.bundleIdentifier else { return }
+        // While the clear-space screen is triaging this app, the user is bringing it forward to
+        // save + quit it — don't park the very app they're trying to close (the chicken-and-egg).
+        if vm.isClearTriaging(bundleID) { return }
         let name = app.localizedName ?? bundleID
         vm.bumpUsage(bundleID)
         let target = Target.app(bundleID: bundleID, name: name)
         // frictionCheck gates (enforcement on + focusing + armed) and shadow-logs the rest.
         guard let friction = vm.frictionCheck(target) else { return }
 
-        // The off-lane app is quietly PARKED — hidden so it never really opens, focus
-        // snaps back on its own — and the morphing island (ADR-0007) grows to show a
-        // warm guide + options. hide() is reversible (never kill) → zero data-loss.
-        app.hide()
+        // ADR-0017 — two flavors: the WALL (.hold: block list, or a per-session hold) shows no
+        // open button; the gray ONE-BREATH (.pause) shows the breathing "open anyway" beside the
+        // escape-hero. A FRESH LAUNCH (didLaunch) means the app just opened — no unsaved work yet.
+        let isWall: Bool = { if case .hold = friction { return true }; return false }()
+        let breathSeconds: Int = { if case .pause(let s, _) = friction { return s }; return 0 }()
+        let freshLaunch = note.name == NSWorkspace.didLaunchApplicationNotification
 
-        // Warm copy: kryptonite/rabbit-hole targets get the "rabbit hole" guide;
-        // everything else gets the "it'll keep" reassurance with your progress.
-        let strong: Bool = { if case .pause(_, let s) = friction { return s }; return true }()  // .hold ⇒ strong
-        let mins = Int(vm.elapsed / 60)
-        let lead = "\(name.lowercased()) can wait"
-        let guide = strong ? "this one's a rabbit hole for you"
-                  : mins > 0 ? "it'll keep till you're done — you're \(mins) min in"
-                  : "it'll keep till you're done"
-        let alreadyRabbit = vm.blocklist.contains { TargetMatcher.matches($0, target) }
+        // Park it: hide so it leaves the screen, focus snaps back on its own (reversible → zero
+        // data-loss). For the WALL, if it JUST launched (no unsaved work), graceful-quit it too —
+        // the host-safe maximum: it doesn't linger hidden, it closes. We NEVER quit an
+        // already-running app (hide only, reversible). True no-flash exec-prevention is the
+        // Endpoint-Security tier — Family Controls is macOS-unavailable (see FAMILY-CONTROLS.md).
+        app.hide()
+        if isWall && freshLaunch { app.terminate() }   // graceful (⌘Q-style) — can still prompt to save
+
+        let intentLabel = vm.intentSummary
+        let setAside = vm.blocklist.contains { TargetMatcher.matches($0, target) }
+        let lead = name.lowercased()
+        // Gray asks (the question names the app; the island shows the intent big, so "this" is it);
+        // the wall recalls your own choice. Never punitive.
+        let guide = isWall
+            ? (setAside ? "you asked to keep this shut" : "not this session — it'll keep till you're done")
+            : "is \(lead) part of this?"
 
         vm.islandBlock = IslandBlock(
-            target: target, lead: lead, guide: guide, offerAlwaysBlock: !alreadyRabbit,
-            onAllow:      { [weak self] in self?.vm.allow(target); self?.bringToFront(app); self?.clearBlock() },
-            onIndulge:    { [weak self] in self?.vm.indulge(target); self?.bringToFront(app); self?.clearBlock() },
-            // born at the pull: promote to a standing rabbit-hole (strong pause every
-            // session). Leave it parked — that's the point.
-            onAlwaysBlock: { [weak self] in self?.vm.alwaysBlock(target); self?.clearBlock() })
+            target: target, intent: intentLabel, lead: lead, guide: guide,
+            isWall: isWall, breathSeconds: breathSeconds,
+            // gray only: offer the born-at-pull "set this aside" (unless it already is).
+            offerSetAside: !isWall && !setAside,
+            onOpen:     { [weak self] in self?.vm.allow(target); self?.bringToFront(app); self?.clearBlock() },
+            onSetAside: { [weak self] in self?.vm.alwaysBlock(target); self?.clearBlock() },
+            onBack:     { [weak self] in self?.clearBlock() })
 
-        // Transient: auto-dismiss the notice after a few seconds (the park still holds).
+        // Transient: auto-dismiss the notice after the breath + a grace window (so the
+        // "open anyway" gets its chance to enable), or ~10s for the wall. The park holds
+        // regardless — letting the notice fade with the app still parked IS the win.
         blockTimer?.invalidate()
-        blockTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: false) { [weak self] _ in
+        blockTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(breathSeconds + 10), repeats: false) { [weak self] _ in
             Task { @MainActor in self?.clearBlock() }
         }
     }

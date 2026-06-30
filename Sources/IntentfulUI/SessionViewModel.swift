@@ -27,6 +27,9 @@ public final class SessionViewModel: ObservableObject {
     /// show the warm guide + options. Set by the activation watcher; cleared on an
     /// action or timeout. Runtime-only (closures, never persisted). See `Island.swift`.
     @Published public var islandBlock: IslandBlock?
+    /// Transient: a new thread wants to spawn mid-session — the island offers "now / later"
+    /// (MCP-GATE Phase 1). Single slot like `islandBlock`; `.blocking` wins ties. Runtime-only.
+    @Published public var islandFork: IslandFork?
     @Published public var durationChoice: DurationChoice = .auto
     /// Friction runs whenever you're in a session — no manual toggle to forget. The
     /// dev guard (armed set) bounds it, not an on/off switch. Panic drops it for the
@@ -58,10 +61,25 @@ public final class SessionViewModel: ObservableObject {
     /// yanks their selection out from under them (mirrors `userShapedGrid`).
     private var inlineUserEdited = false
     private var inlineRefineTask: Task<Void, Never>?
+    /// Set when the current draft came from a recall (a user-pinned past lane), so its
+    /// start is NOT logged as a prediction — it's a restore, not a guess the algorithm
+    /// made, and would otherwise pollute the replay metrics (Rung 4). Cleared on the next
+    /// real keystroke (`refreshInline`).
+    private var recalledDraft = false
+    /// A kept idea staged into the command field (via recall or "make it today's focus").
+    /// It graduates (resolves) only when a session actually STARTS from it — so bailing
+    /// out leaves it `.kept` and it returns at a seam (no optimistic loss; MCP-GATE M2/m2).
+    private var pendingKept: UUID?
 
     /// Set once the user starts adjusting the shaping grid, so the background LLM
     /// refine never yanks the selection out from under them.
     private var userShapedGrid = false
+
+    /// The last shaped lane shown on Screen B (carries source/confidence + the
+    /// predicted plan) — captured so a started session can be logged with what we
+    /// actually predicted vs what the user confirmed (Rung 4). The inline path uses
+    /// `inlineLane` for the same purpose.
+    private var shapingLane: ShapedLane? = nil
 
     // Debug / capability bench (the 🛠 screen)
     @Published public var showingDebug = false
@@ -71,6 +89,18 @@ public final class SessionViewModel: ObservableObject {
     @Published public var showingSettings = false
     @Published public var showingClear = false
     @Published public private(set) var clearList: [RunningAppInfo] = []
+    /// Clear-space close lifecycle (so we never *naively* assume an app closed): a pid we asked
+    /// to quit is `clearClosing` until we confirm it actually terminated (then it leaves the
+    /// list) — or, if it's still running after a grace window (it put up an unsaved-changes
+    /// dialog or refused), it becomes `clearStuck` and stays in the list, honestly marked.
+    @Published public private(set) var clearClosing: Set<pid_t> = []
+    @Published public private(set) var clearStuck: Set<pid_t> = []
+
+    // Home command-field routing (ADR-0014). The menu-bar `Commands` set these; the
+    // Home view observes them and opens the matching affordance, then resets to nil.
+    @Published public var pendingHomeCommand: HomeCommand?
+    /// The ⌘/ keyboard cheat-sheet overlay.
+    @Published public var showCheatSheet = false
 
     /// Websites: "just these" vs "the open web" (only meaningful with a browser in the lane).
     @Published public var siteMode: SiteMode = .these
@@ -87,6 +117,7 @@ public final class SessionViewModel: ObservableObject {
     private let engine: SessionEngine
     private let store: StateStore?
     private var timer: Timer?
+    private var terminationObserver: NSObjectProtocol?
 
     public init(engine: SessionEngine = SessionEngine(), store: StateStore? = nil) {
         self.engine = engine
@@ -97,6 +128,31 @@ public final class SessionViewModel: ObservableObject {
         }
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        observeTerminations()   // confirm clear-space quits actually happened (never assume)
+        warmUsageCandidates()   // precompute the cold-start prior off-main, before the first keystroke
+    }
+
+    /// Watch for any app actually terminating, so the clear screen reflects reality: when a
+    /// pid we asked to close finally quits, drop its row and its closing/stuck flags. This is
+    /// the truth signal that replaces the old "terminate() then immediately remove" assumption.
+    private func observeTerminations() {
+        terminationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self,
+                      let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+                let pid = app.processIdentifier
+                self.clearList.removeAll { $0.id == pid }
+                self.clearClosing.remove(pid)
+                self.clearStuck.remove(pid)
+            }
+        }
+    }
+
+    deinit {
+        if let terminationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(terminationObserver)
+        }
     }
 
     public convenience init() {
@@ -117,9 +173,10 @@ public final class SessionViewModel: ObservableObject {
         isPreparing = true
 
         let learned = engine.settings.learned
+        let cands = usageCandidates
         let p = parser
-        let prepared = await raceWithTimeout(2.0) { await p.prepare(text, learned: learned) }
-            ?? Self.rulesFallback(text)
+        let prepared = await raceWithTimeout(2.0) { await p.prepare(text, learned: learned, usageCandidates: cands) }
+            ?? HybridIntentParser.prepareInstant(text, learned: learned, usageCandidates: cands)
 
         var intent = prepared.0
         switch durationChoice {
@@ -155,20 +212,23 @@ public final class SessionViewModel: ObservableObject {
     /// picks. Call from `.onChange(of: vm.draft)`.
     public func refreshInline() {
         inlineRefineTask?.cancel()
+        recalledDraft = false   // a real keystroke: no longer a pure recall (recall re-sets it after)
+        pendingKept = nil       // editing away from a staged kept idea un-stages it (recall re-sets after)
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
             inlineLane = nil; inlineApps = []; inlineSites = []; inlineUserEdited = false
             return
         }
         let learned = engine.settings.learned
-        applyInline(HybridIntentParser.shapeInstant(text, learned: learned))
+        let cands = usageCandidates
+        applyInline(HybridIntentParser.shapeInstant(text, learned: learned, usageCandidates: cands))
         inlineUserEdited = false
 
         let p = parser
         inlineRefineTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 350_000_000)   // debounce keystrokes
             guard !Task.isCancelled, let self else { return }
-            guard let refined = await raceWithTimeout(2.0, { await p.shape(text, learned: learned) }) else { return }
+            guard let refined = await raceWithTimeout(2.0, { await p.shape(text, learned: learned, usageCandidates: cands) }) else { return }
             guard self.draft.trimmingCharacters(in: .whitespaces) == text, !self.inlineUserEdited else { return }
             self.applyInline(refined)
         }
@@ -203,15 +263,117 @@ public final class SessionViewModel: ObservableObject {
         case .open: intent.plannedDuration = nil
         }
         learn(from: intent, finalApps: inlineApps, finalSites: inlineSites)
+        // A recalled lane is a restore, not a prediction — pass nil so it isn't logged.
+        recordSessionStart(predicted: recalledDraft ? nil : inlineLane, confirmed: inlineApps + inlineSites, intent: intent)
         engine.setIntent(intent, plan: Plan(openFreely: inlineApps + inlineSites, waits: []))
+        // A kept idea staged into the field now graduates — it became a real focus, so it
+        // resolves out of the kept store (no longer resurfaces). Only on a genuine start.
+        if let k = pendingKept { engine.resolveKept(id: k, to: .graduated, note: "→ became a focus") }
         enforcementEnabled = true
         inlineRefineTask?.cancel()
-        draft = ""; inlineLane = nil; inlineApps = []; inlineSites = []; inlineUserEdited = false
+        draft = ""; inlineLane = nil; inlineApps = []; inlineSites = []; inlineUserEdited = false; recalledDraft = false; pendingKept = nil
         stage = .intent
         durationChoice = .auto
         persistAndSync()
-        suspendStanding()
         applyClearOnStart()
+    }
+
+    // MARK: - Omni-add (the ＋ / ⌘K path) + the command field's duration & recall
+
+    /// Add an app to the inline lane from the omni-add type-ahead. Marks the lane
+    /// user-edited so the background refine won't restore the old set. Deduped.
+    public func addInlineApp(_ t: Target) {
+        let resolved = resolveInstalledApp(t) ?? t
+        guard !TargetMatcher.matches(resolved, anyOf: inlineApps) else { return }
+        inlineUserEdited = true
+        inlineApps.append(resolved)
+    }
+    /// Add a site (a catalog pick) to the inline lane. Deduped.
+    public func addInlineSite(_ t: Target) {
+        guard t.type == .site, !TargetMatcher.matches(t, anyOf: inlineSites) else { return }
+        inlineUserEdited = true
+        inlineSites.append(t)
+    }
+    /// Add a typed host (the "press ↵ to add as a site" fallback) to the inline lane.
+    public func addInlineSite(host: String) {
+        let h = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !h.isEmpty else { return }
+        addInlineSite(.site(host: h))
+    }
+
+    /// Unified omni-add type-ahead over installed apps + common sites — apps first
+    /// (real icons, ADR-0005), then sites (the globe). An empty query returns a small
+    /// default set; already-added picks are filtered out so they never reappear.
+    public func omniResults(_ query: String, limit: Int = 7) -> [Target] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let apps = q.isEmpty ? Array(installedApps.prefix(6))
+                             : installedApps.filter { $0.name.lowercased().contains(q) }
+        let sites = q.isEmpty ? Array(commonSites.prefix(6))
+                              : commonSites.filter { $0.name.lowercased().contains(q) }
+        let appsFresh = apps.filter { !TargetMatcher.matches($0, anyOf: inlineApps) }.prefix(5)
+        let sitesFresh = sites.filter { !TargetMatcher.matches($0, anyOf: inlineSites) }.prefix(5)
+        return Array((Array(appsFresh) + Array(sitesFresh)).prefix(limit))
+    }
+
+    /// The effective length shown on the inline lane's duration chip — the user's
+    /// explicit choice if they set one, otherwise the lane's own planned length.
+    public var inlineDurationMinutes: Int? {
+        switch durationChoice {
+        case .minutes(let m): return m
+        case .open: return nil
+        case .auto: return inlineLane?.intent.plannedDuration.map { Int($0 / 60) }
+        }
+    }
+    public var inlineDurationLabel: String {
+        inlineDurationMinutes.map { "\($0) min" } ?? "open-ended"
+    }
+
+    /// Past intents matching `query` for the command field's recall autocomplete —
+    /// saved favourites first, then finished sessions (recall, not a browsable shelf).
+    /// An empty query returns the most-recent set (the ⌘R / ↓-in-empty affordance);
+    /// otherwise it filters by substring and never echoes the exact draft back.
+    public func recallItems(_ query: String, limit: Int = 5) -> [RecallItem] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var out: [RecallItem] = []
+        for f in engine.settings.favourites {
+            out.append(RecallItem(id: "fav:" + f.id.uuidString, text: f.name,
+                                  saved: true, targets: f.targets))
+        }
+        for s in homeRecents {
+            out.append(RecallItem(id: "recent:" + s.intentSummary.lowercased(), text: s.intentSummary,
+                                  saved: false, targets: s.targets))
+        }
+        // The next-start resurface seam (MCP-GATE Phase 2): ideas you kept come back as
+        // gentle candidates — "earlier you wanted to {summary}". Trust is built by return.
+        for idea in engine.openKept().prefix(3) {
+            out.append(RecallItem(id: "kept:" + idea.id.uuidString, text: idea.summary,
+                                  saved: false, kept: true, targets: []))
+        }
+        return Array(out.filter {
+            let t = $0.text.lowercased()
+            return t != q && (q.isEmpty || t.contains(q))
+        }.prefix(limit))
+    }
+
+    /// Recall a past intent into the command field: set the draft, re-derive the
+    /// inline lane (LearnedLookup lands the EXACT learned lane for a known intent —
+    /// ADR-0010, not a fresh guess), then pin its saved targets so the background
+    /// refine can't yank them out from under the user.
+    public func recall(_ item: RecallItem) {
+        draft = item.text
+        refreshInline()
+        if !item.targets.isEmpty {
+            inlineApps = item.targets.filter { $0.type == .app }.compactMap(resolveInstalledApp)
+            inlineSites = item.targets.filter { $0.type == .site }
+            inlineUserEdited = true
+        }
+        recalledDraft = true   // a restore, not a prediction — don't log this start (Rung 4)
+        // A kept idea picked from recall stages for graduation-on-start (not now — picking
+        // ≠ acting; it resolves only if a session actually starts from it). MCP-GATE M2.
+        if item.kept, item.id.hasPrefix("kept:"),
+           let id = UUID(uuidString: String(item.id.dropFirst("kept:".count))) {
+            pendingKept = id
+        }
     }
 
     // MARK: - Two-screen shaping (A: intent → B: shaping)
@@ -224,8 +386,9 @@ public final class SessionViewModel: ObservableObject {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         let learned = engine.settings.learned
-        let (intent, plan) = HybridIntentParser.prepareInstant(text, learned: learned)
-        applyProposal(intent: intent, plan: plan)
+        let lane = HybridIntentParser.shapeInstant(text, learned: learned, usageCandidates: usageCandidates)
+        shapingLane = lane
+        applyProposal(intent: lane.intent, plan: lane.plan)
         userShapedGrid = false
         stage = .shaping
         refineShaping(text, learned: learned)
@@ -235,11 +398,13 @@ public final class SessionViewModel: ObservableObject {
     /// app/site pre-pick — keeping the user's duration and any edits they've made.
     private func refineShaping(_ text: String, learned: [LearnedMapping]) {
         let p = parser
+        let cands = usageCandidates
         Task { [weak self] in
-            guard let refined = await raceWithTimeout(2.0, { await p.prepare(text, learned: learned) }),
+            guard let refined = await raceWithTimeout(2.0, { await p.shape(text, learned: learned, usageCandidates: cands) }),
                   let self else { return }
             guard self.stage == .shaping, !self.userShapedGrid else { return }
-            self.applyProposal(intent: refined.0, plan: refined.1, setDuration: false)
+            self.shapingLane = refined
+            self.applyProposal(intent: refined.intent, plan: refined.plan, setDuration: false)
         }
     }
 
@@ -278,14 +443,15 @@ public final class SessionViewModel: ObservableObject {
         case .open: intent.plannedDuration = nil
         }
         learn(from: intent)
+        recordSessionStart(predicted: shapingLane, confirmed: selectedApps + selectedSites, intent: intent)
         engine.setIntent(intent, plan: Plan(openFreely: selectedApps + selectedSites, waits: []))
         enforcementEnabled = true   // every session starts enforced — panic only suppresses the current one
         draft = ""
         stage = .intent
         durationChoice = .auto
+        shapingLane = nil
         persistAndSync()
-        suspendStanding()     // always-suspend apps go out of sight first — no asking
-        applyClearOnStart()   // then close / suspend / ask about the rest
+        applyClearOnStart()   // close / suspend / ask about the apps open right now
     }
 
     // MARK: - Clear-the-decks (the "Let's clear your space" step)
@@ -294,18 +460,20 @@ public final class SessionViewModel: ObservableObject {
     /// the ones worth closing for a clean start. Excludes us, Finder, the lane, the safelist.
     public func offLaneRunningApps() -> [RunningAppInfo] {
         let mine = NSRunningApplication.current.processIdentifier
-        let lane = Set(selectedApps.compactMap { $0.bundleID?.lowercased() })
+        // The committed session plan is the source of truth for what's in the lane —
+        // works for both start paths (Screen B's `selectedApps` and Home's `inlineApps`),
+        // and is matched via TargetMatcher, never raw bundle-id ==.
+        let lane = engine.session.plan?.openFreely ?? []
         return NSWorkspace.shared.runningApplications
             .filter { $0.activationPolicy == .regular && $0.processIdentifier != mine }
             .filter { app in
                 guard let bid = app.bundleIdentifier?.lowercased() else { return false }
-                if bid == "com.apple.finder" || lane.contains(bid) { return false }
+                if bid == "com.apple.finder" { return false }
                 let t = Target.app(bundleID: bid, name: app.localizedName ?? bid)
-                // Skip the standing lists: safelist (stays open) and suspendList
-                // (already auto-hidden by `suspendStanding()`), so the clear screen
-                // only asks about apps that have no standing rule of their own.
+                if TargetMatcher.matches(t, anyOf: lane) { return false }
+                // Skip the always-allow list (those stay open), so the clear screen only
+                // asks about apps that have no standing rule of their own.
                 return !TargetMatcher.matches(t, anyOf: engine.settings.safelist)
-                    && !TargetMatcher.matches(t, anyOf: engine.settings.suspendList)
             }
             .map { RunningAppInfo(id: $0.processIdentifier,
                                   name: $0.localizedName ?? $0.bundleIdentifier ?? "pid \($0.processIdentifier)",
@@ -325,20 +493,96 @@ public final class SessionViewModel: ObservableObject {
         }
     }
 
-    /// Graceful quit one app from the clear screen (never force).
+    /// Graceful quit one app from the clear screen (never force) — and don't assume it worked.
+    /// `terminate()` is graceful (⌘Q-style): an app with unsaved changes puts up a save dialog
+    /// and *stays running*. So we mark it closing, bring it forward so its dialog is visible +
+    /// actionable (the watcher's triage-suppression keeps us from re-parking it), and only
+    /// remove the row once it actually terminates (the observer) — or mark it stuck if it lingers.
     public func closeClearApp(pid: pid_t) {
-        NSRunningApplication(processIdentifier: pid)?.terminate()
-        clearList.removeAll { $0.id == pid }
+        guard let app = NSRunningApplication(processIdentifier: pid) else {
+            clearList.removeAll { $0.id == pid }; return
+        }
+        clearStuck.remove(pid)
+        clearClosing.insert(pid)
+        app.activate()        // surface its save prompt (if any) so the user can decide
+        app.terminate()       // graceful — can still prompt to save
+        confirmClosed(pid: pid)
     }
+    /// Close every remaining app. Graceful (never force); each is confirmed independently — the
+    /// ones that prompt to save stay, marked, instead of being wrongly dropped from the list.
     public func closeAllClear() {
-        clearList.forEach { NSRunningApplication(processIdentifier: $0.id)?.terminate() }
-        clearList = []
+        for app in clearList where !clearClosing.contains(app.id) {
+            guard let running = NSRunningApplication(processIdentifier: app.id) else { continue }
+            clearStuck.remove(app.id)
+            clearClosing.insert(app.id)
+            running.terminate()   // no activate() here — a "close all" shouldn't yank each app forward
+            confirmClosed(pid: app.id)
+        }
     }
-    /// Skip the clear step (the user chose to leave them open).
-    public func dismissClear() { showingClear = false; clearList = [] }
 
-    /// Seed the clear list directly — snapshots / previews only.
-    public func previewSeedClear(_ apps: [RunningAppInfo]) { clearList = apps }
+    /// After a grace window, confirm the quit actually happened. If the app is gone, the
+    /// terminate observer already dropped its row; if it's still running, it's almost certainly
+    /// holding a save dialog (or refused) — mark it `clearStuck` and keep it in the list, honest.
+    private func confirmClosed(pid: pid_t, after seconds: Double = 4) {
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard let self, self.clearClosing.contains(pid) else { return }   // observer may have cleared it
+            self.clearClosing.remove(pid)
+            let app = NSRunningApplication(processIdentifier: pid)
+            if app == nil || app?.isTerminated == true {
+                self.clearList.removeAll { $0.id == pid }
+            } else {
+                self.clearStuck.insert(pid)
+            }
+        }
+    }
+
+    /// True while the clear screen is up AND this app is one we're triaging — so the activation
+    /// watcher leaves it alone (lets the user bring it forward to save + quit it). Read by
+    /// `AppActivationWatcher.handle()`.
+    public func isClearTriaging(_ bundleID: String) -> Bool {
+        guard showingClear else { return false }
+        let b = bundleID.lowercased()
+        return clearList.contains { $0.bundleID?.lowercased() == b }
+    }
+
+    /// Skip the clear step (the user chose to leave them open).
+    public func dismissClear() { showingClear = false; clearList = []; clearClosing = []; clearStuck = [] }
+
+    /// Step back from the clear screen to re-aim the intent. The session was started
+    /// a beat ago, but the user wants to redefine it — so restore the editable intent
+    /// (the text AND the duration) into the command field, cancel the session (nothing
+    /// was achieved, so nothing is logged as done), and repaint screen 1 so name +
+    /// duration are editable again. Reads `engine.session.intent` so it works for the
+    /// inline path too (where `shapingIntent` is nil), not just Screen B.
+    public func changeIntent() {
+        let started = engine.session.intent ?? shapingIntent
+        showingClear = false
+        clearList = []; clearClosing = []; clearStuck = []
+        engine.cancel()
+        if let started {
+            draft = started.rawText
+            durationChoice = started.plannedDuration.map { .minutes(Int($0 / 60)) } ?? .auto
+            refreshInline()   // repaint the inline lane (apps + duration chip) so it's editable
+        }
+        stage = .intent
+        persistAndSync()
+    }
+
+    /// Clear-space "add to this session": this app IS part of what I'm doing — open it
+    /// for the rest of THIS session (no standing rule), and drop it from the clear list.
+    public func addClearAppToSession(_ app: RunningAppInfo) {
+        engine.allow(.app(bundleID: app.bundleID ?? "", name: app.name))
+        persistAndSync()
+        clearList.removeAll { $0.id == app.id }
+        clearClosing.remove(app.id); clearStuck.remove(app.id)
+    }
+
+    /// Seed the clear list directly — snapshots / previews only. `stuck`/`closing` seed the
+    /// per-row lifecycle states so those variants can be snapshotted.
+    public func previewSeedClear(_ apps: [RunningAppInfo], stuck: [pid_t] = [], closing: [pid_t] = []) {
+        clearList = apps; clearStuck = Set(stuck); clearClosing = Set(closing)
+    }
 
     /// Teach the parser what this intent needs, from the user's final picks (net of
     /// the rules base). Writes BOTH keys via one path (AI-SHAPING §3): the per-kind
@@ -361,19 +605,47 @@ public final class SessionViewModel: ObservableObject {
         engine.setLearned(key: LearnedMapping.intentKey(forSummary: intent.summary), allow: added, block: removed)
     }
 
-    /// Hide every running app on the standing **suspend** list — their rule is
-    /// "out of sight while I focus" (science: clear the cue). Runs at every session
-    /// start regardless of the clear-on-start choice, since it's a per-app rule, not
-    /// the global sweep. Reversible (`hide()`, never kill).
-    private func suspendStanding() {
-        let suspend = engine.settings.suspendList
-        guard !suspend.isEmpty else { return }
-        for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
-            guard let bid = app.bundleIdentifier else { continue }
-            if TargetMatcher.matches(.app(bundleID: bid, name: app.localizedName ?? ""), anyOf: suspend) {
-                app.hide()
-            }
-        }
+    // MARK: - Private replay log (Rung 4)
+
+    /// Record one shaped session start: what we predicted (the lane we showed) vs what
+    /// the user confirmed (their final picks), plus which layer placed it. On-device,
+    /// never transmitted; it's the measurement spine that makes the method improvable on
+    /// real data (STRATEGY §"Loop 2"). Only the genuine prediction paths log — favourite
+    /// / recall starts are user-pinned, not predictions, so they pass `lane: nil` and are
+    /// skipped (they'd otherwise inflate the "zero edits" rate).
+    private func recordSessionStart(predicted lane: ShapedLane?, confirmed: [Target], intent: Intent) {
+        guard let lane else { return }
+        // Log the lane as it was SHOWN, not the raw plan: the picker resolves apps through
+        // `resolveInstalledApp` (dropping ones the user doesn't have), so mirror that here —
+        // otherwise a base-table app the user lacks would log as a "predicted" pick that was
+        // never on screen, and replay would score it as a correction the user never made.
+        let predictedApps = lane.plan.openFreely.filter { $0.type == .app }.compactMap(resolveInstalledApp)
+        let predictedSites = lane.plan.openFreely.filter { $0.type != .app }
+        engine.logSessionStart(
+            rawUtterance: intent.rawText,
+            summary: intent.summary,
+            kind: intent.kind,
+            source: lane.source,
+            confidence: lane.confidence,
+            predicted: predictedApps + predictedSites,
+            confirmed: confirmed)
+    }
+
+    /// How many sessions the private log holds (for the debug export affordance).
+    public var sessionLogCount: Int { engine.sessionLog.count }
+
+    /// Dump the private replay log as JSON in the shape eval/personalization/replay.py
+    /// consumes, written to ~/Downloads (falling back to a temp dir). Returns the file
+    /// URL so the caller can reveal it in Finder. A manual, local-only action — nothing
+    /// leaves the device unless the user shares the file themselves.
+    @discardableResult
+    public func exportSessionLog() -> URL? {
+        let export = SessionLogExport(exportedAt: Date(), entries: engine.sessionLog)
+        guard let data = try? export.json() else { return nil }
+        let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let url = dir.appendingPathComponent("intentful-sessionlog.json")
+        do { try data.write(to: url, options: .atomic); return url } catch { return nil }
     }
 
     /// Hide (reversible, no data loss) every app that isn't part of this session.
@@ -402,14 +674,12 @@ public final class SessionViewModel: ObservableObject {
         return "\(names[0]), \(names[1]) and \(more) other\(more == 1 ? "" : "s") are always on"
     }
 
-    // The three standing lists (allow / suspend / block).
+    // The two standing lists (allow / block — ADR-0017).
     public var safelist: [Target] { engine.settings.safelist }
-    public var suspendList: [Target] { engine.settings.suspendList }
     public var blocklist: [Target] { engine.settings.kryptonite }
     /// Drop a target from whichever standing list it's in.
     public func removeFromStanding(_ target: Target) {
         engine.settings.safelist.removeAll { TargetMatcher.matches($0, target) }
-        engine.settings.suspendList.removeAll { TargetMatcher.matches($0, target) }
         engine.settings.kryptonite.removeAll { TargetMatcher.matches($0, target) }
         persistAndSync()
     }
@@ -420,26 +690,24 @@ public final class SessionViewModel: ObservableObject {
         removeFromStanding(target)   // also persists, but we sync again below — cheap and keeps lists exclusive
         switch tier {
         case .allow:   engine.settings.safelist.append(target)
-        case .suspend: engine.settings.suspendList.append(target)
         case .block:   engine.settings.kryptonite.append(target)
         }
         persistAndSync()
     }
 
-    /// The in-flow one-tap "🐇 always slow this down": promote an ordinary off-lane
-    /// target into a standing rabbit-hole. From the next reach, `decide()` gives it
-    /// the strong warm pause every session (never a wall). Reversible via
-    /// `removeFromStanding`.
+    /// The in-flow one-tap "block this": promote an ordinary off-lane target onto the
+    /// standing block list. From the next reach, `decide()` walls it for the whole
+    /// session (ADR-0017). Reversible via `removeFromStanding`.
     public func alwaysBlock(_ target: Target) { addToStanding(target, tier: .block) }
 
     /// Clear-space "⋯ → make it a standing rule": add the app to a tier and get it
-    /// out of the way now. `.allow` keeps it open (it's an essential); `.suspend` and
-    /// `.block` (rabbit-hole) hide it. Either way it leaves the clear list, since it
-    /// now has a standing rule and won't be asked about again.
+    /// out of the way now. `.allow` keeps it open (it's an essential); `.block` hides
+    /// it. Either way it leaves the clear list, since it now has a standing rule.
     public func promoteClearApp(_ app: RunningAppInfo, to tier: StandingTier) {
         addToStanding(.app(bundleID: app.bundleID ?? "", name: app.name), tier: tier)
         if tier != .allow { NSRunningApplication(processIdentifier: app.id)?.hide() }
         clearList.removeAll { $0.id == app.id }
+        clearClosing.remove(app.id); clearStuck.remove(app.id)
     }
 
     // Control settings (persisted via engine.settings).
@@ -607,7 +875,6 @@ public final class SessionViewModel: ObservableObject {
         enforcementEnabled = true
         draft = ""; stage = .intent; durationChoice = .auto
         persistAndSync()
-        suspendStanding()
         applyClearOnStart()
     }
 
@@ -652,12 +919,107 @@ public final class SessionViewModel: ObservableObject {
         return installedApps.filter { $0.name.localizedCaseInsensitiveContains(q) }.prefix(35).map { $0 }
     }
 
-    public func done() { justFinished = engine.finish(); persistAndSync() }
+    public func done() {
+        // Capture THIS session's kept count before finish() clears startedAt — the
+        // done-screen seam should say "you kept" about this session, not the lifetime
+        // open set (MCP-GATE M3).
+        lastSessionKeptCount = keptThisSession().count
+        justFinished = engine.finish()
+        persistAndSync()
+    }
     /// "cancel" on the island — didn't achieve the intent; stop without recording it.
     public func cancel() { engine.cancel(); justFinished = nil; persistAndSync() }
     public func extend() { engine.extend(); persistAndSync() }
     public func takeBreak() { engine.takeBreak(); persistAndSync() }
     public func endBreakNow() { engine.endBreak(); persistAndSync() }
+
+    // MARK: - Spawn fork + kept ideas (MCP-GATE Phase 1 + 2: park the good)
+
+    private var forkTimer: Timer?
+
+    /// Raise the spawn fork in the island. IGNORING it auto-dismisses == `now` — zero
+    /// penalty, parallelism untouched (brain_fry design-impl 1: tax the reactive spawn,
+    /// never the intentional). `later` keeps the idea (+ optional verbatim prompt) so it
+    /// returns at a seam — and capture only ever pairs with real retrieval (§4 / Phase 2).
+    public func raiseFork(taskSummary: String, capturedPrompt: String = "") {
+        guard phase == .focusing || phase == .expired else { return }
+        let summary = taskSummary, prompt = capturedPrompt
+        islandFork = IslandFork(
+            taskSummary: summary, intent: intentSummary, keptCount: openKeptCount,
+            onNow:   { [weak self] in self?.clearFork() },
+            onLater: { [weak self] in self?.forkLater(summary: summary, capturedPrompt: prompt) })
+        forkTimer?.invalidate()
+        let t = Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.clearFork() }   // ignored == now
+        }
+        RunLoop.main.add(t, forMode: .common)
+        forkTimer = t
+    }
+
+    private func forkLater(summary: String, capturedPrompt: String) {
+        engine.keep(summary: summary, capturedPrompt: capturedPrompt, source: .spawnFork)
+        persistAndSync()
+        // The first trust-by-return moment (brain_fry §5): briefly acknowledge that the
+        // idea is kept and WILL return — so "later" never feels like it vanished. The
+        // count now includes the just-kept idea. Then the island collapses on its own.
+        islandFork = IslandFork(taskSummary: summary, intent: intentSummary,
+                                keptCount: openKeptCount, confirmed: true)
+        forkTimer?.invalidate()
+        let t = Timer.scheduledTimer(withTimeInterval: 1.8, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.clearFork() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        forkTimer = t
+    }
+
+    public func clearFork() {
+        forkTimer?.invalidate(); forkTimer = nil
+        islandFork = nil
+    }
+
+    // The kept-ideas store, surfaced for the three resurface seams.
+    public var keptIdeas: [KeptIdea] { engine.keptIdeas }
+    public func openKeptIdeas() -> [KeptIdea] { engine.openKept() }
+    public var openKeptCount: Int { engine.openKept().count }
+    public func keptToday() -> [KeptIdea] { engine.keptToday() }
+    public func keptThisSession() -> [KeptIdea] {
+        guard let start = engine.session.startedAt else { return [] }
+        return engine.keptSince(start)
+    }
+
+    /// The review/triage screen flag (a modal overlay in `RootView`, like settings/debug).
+    @Published public var showingKeptReview = false
+    /// This session's kept count, captured at `done()` — drives the done-screen seam.
+    @Published public private(set) var lastSessionKeptCount = 0
+
+    /// Open the end-of-day / session-end review.
+    /// (The `resurfacedCount ≥ 3` "this one keeps coming back" governor — `markResurfaced`
+    /// exists in the engine — is deferred until its foreground UI is built; bumping it on
+    /// every modal open would just over-count, so we don't write speculative data yet.)
+    public func reviewKept() { showingKeptReview = true }
+
+    public func doKeptNow(_ idea: KeptIdea)    { engine.resolveKept(id: idea.id, to: .done);                afterKeptChange() }
+    public func scheduleKept(_ idea: KeptIdea) { engine.resolveKept(id: idea.id, to: .scheduled, note: "→ a time"); afterKeptChange() }
+    public func letGoKept(_ idea: KeptIdea)    { engine.resolveKept(id: idea.id, to: .droppedGently);       afterKeptChange() }
+
+    /// "make it today's focus" — stage the idea into the command field, ready to start
+    /// (normal shaping; ↵ starts it). It only GRADUATES when a session actually starts
+    /// (via `pendingKept` in `startInline`), so bailing leaves it `.kept` — no loss (m2).
+    public func makeKeptTodaysFocus(_ idea: KeptIdea) {
+        guard engine.openKept().contains(where: { $0.id == idea.id }) else { return }
+        showingKeptReview = false
+        justFinished = nil          // if we came from the done screen, leave it too → land on Home
+        draft = idea.summary
+        refreshInline()
+        recalledDraft = true        // a restore, not a fresh prediction (Rung 4)
+        pendingKept = idea.id       // graduate it when the session actually starts
+    }
+
+    private func afterKeptChange() {
+        engine.pruneResolved()
+        persistAndSync()
+        if engine.openKept().isEmpty { showingKeptReview = false }
+    }
     public func dismissDone() { justFinished = nil; sync() }
 
     public var consistency: Consistency { engine.consistency() }
@@ -715,23 +1077,68 @@ public final class SessionViewModel: ObservableObject {
     public lazy var installedApps: [Target] = AppCatalog.installed(limit: 300)
     public var commonSites: [Target] { SiteCatalog.common }
 
+    /// The cold-start behavioural candidates (Rung 1): each installed app with its
+    /// use-count / recency / running / our-activation signals, packed as pure data for
+    /// the resolver to rank. Computed once per launch (the dominant signal — lifetime
+    /// use-count — doesn't shift within a session) and reused, so typing doesn't re-read
+    /// 300 apps' metadata on every keystroke. Warmed off the main actor at launch
+    /// (`warmUsageCandidates`); this getter only recomputes synchronously if the very
+    /// first keystroke beats the warm — at most once. Passed into every lane shape.
+    private var _usageCandidates: [UsageCandidate]?
+    public var usageCandidates: [UsageCandidate] {
+        if let c = _usageCandidates { return c }
+        let c = UsageSignals.candidates(installed: installedApps, appUsage: engine.settings.appUsage,
+                                        running: UsageSignals.runningBundleIDs())
+        _usageCandidates = c
+        return c
+    }
+
+    /// Precompute the cold-start candidates without blocking: the cheap inputs (installed
+    /// catalog, our activation counter, the running set) are snapshotted on the main actor
+    /// on the next tick, then the ~300 synchronous Spotlight + Info.plist reads run on a
+    /// background task. Called once at launch so the first keystroke reads a ready value.
+    private func warmUsageCandidates() {
+        Task { [weak self] in
+            guard let self, self._usageCandidates == nil else { return }
+            let installed = self.installedApps
+            let appUsage = self.engine.settings.appUsage
+            let running = UsageSignals.runningBundleIDs()
+            let warmed = await Task.detached(priority: .utility) {
+                UsageSignals.candidates(installed: installed, appUsage: appUsage, running: running)
+            }.value
+            if self._usageCandidates == nil { self._usageCandidates = warmed }
+        }
+    }
+
     // MARK: - Enforcement (app-activation friction; default off)
 
     public func disableEnforcement() { enforcementEnabled = false }
     public func bumpUsage(_ bundleID: String) { engine.bumpUsage(bundleID) }
 
-    /// nil = let it open (enforcement off, not focusing, or in-lane). Otherwise
-    /// the friction delay + whether it's a kryptonite-strength pause.
+    /// nil = let it open (enforcement off, off-lane with no session, or in-lane).
+    /// Otherwise the friction to present (the 8s gray breath, or the wall).
     public func frictionCheck(_ target: Target) -> Friction? {
-        guard enforcementEnabled, phase == .focusing || phase == .expired else { return nil }
+        guard enforcementEnabled else { return nil }
         let decision = engine.decide(target)
         let present: Friction
         switch decision {
-        case .open: return nil
-        case .wait(let seconds): present = .pause(seconds: Int(seconds), strong: seconds >= engine.settings.kryptoniteDelay)
-        case .block: present = .hold
+        case .open:
+            return nil
+        case .wait(let seconds):
+            // The gray one-breath is session-scoped — off-lane apps flow freely with no intent
+            // set. (engine.decide only returns .wait while focusing, so this guard is belt-and-
+            // suspenders that keeps the invariant explicit.)
+            guard phase == .focusing || phase == .expired else { return nil }
+            // ADR-0017: one gray flavor (the 8s breath). `strong` is retired.
+            present = .pause(seconds: Int(seconds), strong: false)
+        case .block:
+            // The wall is ALWAYS live (ADR-0019): the block list bites even idle / in companion
+            // mode, no session required. (Per-session holds only exist mid-session anyway.)
+            present = .hold
         }
-        // Dev guard: only armed targets actually disrupt; the rest are shadow-logged, never acted on.
+        // Dev guard: only armed targets actually disrupt; the rest are shadow-logged, never acted
+        // on. The block list rides this too (ADR-0019, "keep it dev-guarded") — an idle wall hit on
+        // an unarmed app shows up as "would block" until you arm it (or disarm the guard).
         if devGuardArmed && !isArmed(target) {
             recordShadow(target, decision)
             return nil
@@ -818,6 +1225,11 @@ public final class SessionViewModel: ObservableObject {
         return "\(left)m"                                                            // timeboxed → left
     }
 
+    /// On a notched Mac the island sits at the notch and already carries the time, so
+    /// the menu-bar item stays a bare dot — no duplicate minutes. Non-notched Macs have
+    /// no notch island, so the menu bar keeps the time. (show-don't-tell: one place.)
+    public var menuBarShowsTime: Bool { !NotchMetrics.current().hasNotch }
+
     /// The always-there menu-bar item shows only time (the monochrome circle is the
     /// brand) — no intent string, which can run long. Empty when idle = just the dot.
     public var menuBarTitle: String {
@@ -844,6 +1256,9 @@ public final class SessionViewModel: ObservableObject {
         totalMinutes = s.intent?.plannedDuration.map { Int($0 / 60) }
         elapsed = s.startedAt.map { max(0, Date().timeIntervalSince($0)) } ?? 0
         breakRemaining = s.breakEndsAt.map { max(0, $0.timeIntervalSinceNow) } ?? 0
+        // A fork only makes sense mid-session — never let it float over a finished/idle
+        // state (and never let a stale "later" keep with a now-empty intent). MCP-GATE M1.
+        if islandFork != nil, phase != .focusing, phase != .expired { clearFork() }
         syncLane()
     }
 
@@ -863,17 +1278,39 @@ public final class SessionViewModel: ObservableObject {
     /// bridge's TTL lifts blocking (never-stuck). The engine decides — we just serialize.
     private func syncLane() {
         let focusing = (phase == .focusing || phase == .expired)
-        let block = focusing
-            ? Self.webArmedSites.filter { engine.decide(.site(host: $0)) != .open }
+        // Evaluate each armed site through the engine, then split by zone (ADR-0017): a `.block`
+        // host is the WALL (no "open anyway"); a `.wait` host is the gray ONE-BREATH. The block
+        // page renders the right mode per host. `block` stays the union (what to gate at all).
+        let evaluated: [(String, AccessDecision)] = focusing
+            ? Self.webArmedSites.map { ($0, engine.decide(.site(host: $0))) }
             : []
-        let key = "\(focusing)|\(intentSummary)|\(block.joined(separator: ","))"
+        let block = evaluated.filter { $0.1 != .open }.map { $0.0 }
+        let walls = evaluated.filter { $0.1 == .block }.map { $0.0 }
+        let key = "\(focusing)|\(intentSummary)|\(block.joined(separator: ","))|\(walls.joined(separator: ","))"
         let now = Date()
         let refresh = focusing && (lastHeartbeatAt.map { now.timeIntervalSince($0) >= Self.heartbeatInterval } ?? true)
         guard key != lastLaneKey || refresh else { return }
         lastLaneKey = key
         lastHeartbeatAt = now
-        LaneFile.write(focusing: focusing, block: block, authAllow: Self.webAuthAllow,
+        LaneFile.write(focusing: focusing, block: block, walls: walls, authAllow: Self.webAuthAllow,
                        intent: focusing ? intentSummary : "", heartbeat: now.timeIntervalSince1970)
+    }
+}
+
+/// A command issued from the menu bar (ADR-0014) that the Home view acts on.
+public enum HomeCommand: Equatable, Sendable { case duration, omniAdd, recall }
+
+/// One past intent surfaced as quiet autocomplete under the command field (recall,
+/// never a browsable shelf — favourites/history demoted to recall + learning). A
+/// saved favourite or a finished session; selecting it restores the exact lane.
+public struct RecallItem: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let text: String
+    public let saved: Bool        // a pinned favourite (shows the "saved" marker)
+    public let kept: Bool         // a kept idea resurfacing (shows the "kept" marker; MCP-GATE Phase 2)
+    public let targets: [Target]  // the exact lane to restore
+    public init(id: String, text: String, saved: Bool, kept: Bool = false, targets: [Target]) {
+        self.id = id; self.text = text; self.saved = saved; self.kept = kept; self.targets = targets
     }
 }
 
@@ -887,10 +1324,12 @@ public enum DurationChoice: Equatable {
 /// The two-screen gate flow: A (name it) → B (shape it).
 public enum GateStage { case intent, shaping }
 
-/// Which standing list a rule belongs to. `block` = your rabbit-holes (the strong
-/// warm pause), `allow` = essentials (safelist), `suspend` = auto-hide list.
+/// Which standing list a rule belongs to (ADR-0017 — two lists only). `allow` =
+/// always-open essentials (safelist); `block` = your **block list** (the session-long
+/// wall). The old `suspend` tier was removed — clearing the cue is the per-session
+/// clear-space screen (`ClearOnStart`), not a standing list.
 public enum StandingTier: String, Sendable, CaseIterable, Identifiable {
-    case allow, suspend, block
+    case allow, block
     public var id: String { rawValue }
 }
 

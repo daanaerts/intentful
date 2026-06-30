@@ -3,83 +3,138 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>not this session</title>
+<title>off your path</title>
 <style>
-  /* Approximates the pine·coral brand + the app's breathing Orb (ADR-0007).
-     Design follows the science: the off-ramp is the hero, copy stays minimal,
-     the breathing pause is the evidence-based delay (science/03, science/09). */
-  :root { --pine:#1f3d34; --pine-soft:#3a5a4f; --paper:#f4f1ea; --coral:#ef6f53; --muted:#9aa39d; }
+  /* "paper + command field" (ADR-0013) — flat, editorial; steel-blue accent, hairlines,
+     no glass/glow/orb. Renders the ADR-0017 zones: the gray ONE-BREATH (escape is the
+     hero; "open anyway" breathes-disabled for 8s, then enables; the reflective line is a
+     quiet subtitle — science/03 one-sec: the escape + delay do the work) and the WALL
+     (block list — no "open anyway"; warm self-authored "you asked to keep this shut"). */
+  :root {
+    --paper:#F2EFE6; --card:#FBF9F3; --ink:#211E1A; --ink2:#524D44;
+    --muted:#8A8479; --faint:#B8B2A6; --accent:#2F5D8A; --on-accent:#FBF9F3;
+    --line:rgba(33,30,26,.10); --line2:rgba(33,30,26,.16);
+  }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
   body {
     display: flex; align-items: center; justify-content: center;
-    background: radial-gradient(120% 120% at 50% 0%, #fbf9f4 0%, var(--paper) 60%);
-    color: var(--pine);
-    font: 400 17px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    background: var(--paper); color: var(--ink);
+    font: 400 16px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
   }
-  main { max-width: 32rem; padding: 2.5rem; text-align: center; }
-  .orb {
-    width: 120px; height: 120px; border-radius: 50%; margin: 0 auto 2.6rem;
-    background: radial-gradient(circle at 38% 32%, #ff9d83, var(--coral) 70%);
-    box-shadow: 0 16px 54px rgba(239,111,83,.34);
-    animation: breathe 5s ease-in-out infinite;
+  main { width: min(30rem, calc(100vw - 3rem)); padding: 2.4rem; text-align: left; }
+
+  .eyebrow { font-size: .8rem; font-weight: 600; letter-spacing: .01em; color: var(--muted); }
+  .intent {
+    margin: .15rem 0 1.6rem; font-size: 1.9rem; line-height: 1.18; font-weight: 700;
+    letter-spacing: -.015em; color: var(--ink);
   }
-  @keyframes breathe {
-    0%, 100% { transform: scale(1);    box-shadow: 0 14px 48px rgba(239,111,83,.30); }
-    50%      { transform: scale(1.06); box-shadow: 0 26px 78px rgba(239,111,83,.52); }
+
+  .card {
+    background: var(--card); border: 1px solid var(--line2); border-radius: 14px;
+    padding: 1.15rem 1.25rem 1.3rem;
   }
-  .host { font-weight: 600; font-size: 1.55rem; letter-spacing: -.01em; }
-  .status { margin: .3rem 0 2.1rem; color: var(--pine-soft); }
+  .host { font-size: 1.05rem; font-weight: 700; letter-spacing: -.01em; color: var(--ink); }
+  .reflect { margin-top: .25rem; font-size: .95rem; color: var(--muted); }   /* quiet subtitle */
+  .reflect.wall { color: var(--ink2); }                                       /* warm, self-authored */
+
+  .actions { margin-top: 1.15rem; display: flex; flex-direction: column; gap: .6rem; }
   .back {
-    font: inherit; font-weight: 500; color: var(--paper); background: var(--pine);
-    border: 0; border-radius: 999px; padding: .8rem 1.6rem; cursor: pointer;
-    max-width: 28rem; transition: transform 120ms ease, background 120ms ease;
+    font: inherit; font-weight: 600; color: var(--on-accent); background: var(--accent);
+    border: 0; border-radius: 11px; padding: .72rem 1rem; cursor: pointer; text-align: center;
+    transition: filter 120ms ease, transform 120ms ease;
   }
-  .back:hover { background: var(--pine-soft); transform: translateY(-1px); }
+  .back:hover { filter: brightness(1.07); transform: translateY(-1px); }
   .back:active { transform: translateY(0); }
+
+  /* the breath: disabled + gently pulsing for the countdown, then it enables (the
+     time-delay made visible). the escape above is the hero. honors reduced-motion. */
   .open {
-    display: block; margin: 1.3rem auto 0; background: none; border: 0; color: var(--muted);
-    font: inherit; font-size: .92rem; cursor: pointer;
-    text-decoration: underline; text-underline-offset: 3px;
+    font: inherit; font-weight: 600; color: var(--faint); background: transparent;
+    border: 1px solid var(--line2); border-radius: 11px; padding: .62rem 1rem;
+    cursor: default; text-align: center;
   }
-  .open:hover { color: var(--pine-soft); }
-  @media (prefers-reduced-motion: reduce) {
-    .orb { animation: none; } .back { transition: none; }
-  }
+  .open .secs { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  .open.breathing { animation: breathe 2s ease-in-out infinite; }
+  .open.ready { color: var(--ink); cursor: pointer; }
+  .open.ready:hover { background: rgba(33,30,26,.04); }
+  @keyframes breathe { 0%,100% { transform: scale(.99); } 50% { transform: scale(1.012); } }
+
+  @media (prefers-reduced-motion: reduce) { .open.breathing { animation: none; } .back { transition: none; } }
 </style>
 </head>
 <body>
   <main>
-    <div class="orb"></div>
-    <div class="host" id="host">this one</div>
-    <div class="status">not this session</div>
-    <button class="back" id="back">← back to your work</button>
-    <button class="open" id="open">open anyway</button>
+    <div class="eyebrow" id="eyebrow">focusing on</div>
+    <div class="intent" id="intent">your session</div>
+    <div class="card">
+      <div class="host" id="host">this one</div>
+      <div class="reflect" id="reflect">is this part of it?</div>
+      <div class="actions">
+        <button class="back" id="back">← back to your work</button>
+        <button class="open breathing" id="open" hidden>open anyway</button>
+      </div>
+    </div>
   </main>
   <script>
     const params = new URLSearchParams(location.search);
-    const host = (params.get("host") || "").trim();
+    const host   = (params.get("host") || "").trim();
     const intent = (params.get("intent") || "").trim();
+    const mode   = (params.get("mode") || "breath").trim();          // "wall" | "breath"
+    const breath = Math.max(0, parseInt(params.get("secs"), 10) || 8);
+    const isWall = mode === "wall";
 
     document.getElementById("host").textContent = host || "this one";
+    if (intent) document.getElementById("intent").textContent = intent;
+    else document.getElementById("eyebrow").hidden = true;
 
-    // The escape is the HERO, re-anchored to the active intent (science/03 one-sec study: the
-    // escape did the most work; science/09: "Close it, back to ___", escape is the hero).
+    // The escape is the HERO, re-anchored to the active intent (science/03 one-sec study).
     const back = document.getElementById("back");
     back.textContent = intent ? `← back to ${intent}` : "← back to your work";
     back.addEventListener("click", () => {
       if (history.length > 1) history.back(); else window.close();
     });
 
-    // Quiet "open anyway" — escapable friction (the release valve that neutralises reactance).
-    // Ask the service worker to allow this host for the session, then proceed.
-    document.getElementById("open").addEventListener("click", () => {
-      if (!host) { if (history.length > 1) history.back(); else window.close(); return; }
-      const go = () => { location.href = "https://" + host + "/"; };
-      try { chrome.runtime.sendMessage({ type: "allowOnce", host }, () => go()); }
-      catch (_) { go(); }
-    });
+    const reflect = document.getElementById("reflect");
+    const open = document.getElementById("open");
+
+    if (isWall) {
+      // The wall — your block list. Warm, self-authored; nothing to open.
+      reflect.textContent = "you asked to keep this shut";
+      reflect.classList.add("wall");
+      // open stays hidden — the only way out is the escape above (or ending the session).
+    } else {
+      // The gray one-breath. Quiet reflective subtitle; "open anyway" breathes, disabled,
+      // for the breath, then enables.
+      reflect.textContent = "is this part of it?";
+      open.hidden = false;
+      let remaining = breath;
+      const render = () => {
+        open.innerHTML = remaining > 0
+          ? `open anyway · <span class="secs">${remaining}s</span>`
+          : "open anyway";
+      };
+      render();
+      const tick = setInterval(() => {
+        remaining -= 1;
+        if (remaining <= 0) {
+          clearInterval(tick);
+          remaining = 0;
+          open.classList.remove("breathing");
+          open.classList.add("ready");
+        }
+        render();
+      }, 1000);
+      open.addEventListener("click", () => {
+        if (remaining > 0) return;                                   // disabled while breathing
+        if (!host) { if (history.length > 1) history.back(); else window.close(); return; }
+        // escapable friction — ask the worker to allow this host for the session, then proceed.
+        const go = () => { location.href = "https://" + host + "/"; };
+        try { chrome.runtime.sendMessage({ type: "allowOnce", host }, () => go()); }
+        catch (_) { go(); }
+      });
+    }
   </script>
 </body>
 </html>

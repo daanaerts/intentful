@@ -12,15 +12,30 @@ public struct PersistedState: Codable, Equatable, Sendable {
     public var settings: Settings
     public var session: SessionState
     public var log: [CompletedSession]
+    /// The private replay log (Rung 4): one record per shaped session start. Additive,
+    /// on-device, never transmitted. Files written before it existed read as [].
+    public var sessionLog: [SessionLogEntry]
+    /// The kept-ideas store (MCP-GATE Phase 0): ideas caught mid-session, awaiting a seam.
+    /// Additive, on-device. Files written before it existed read as [].
+    public var keptIdeas: [KeptIdea]
+    /// The MCP audit log (MCP-GATE Phase 0): one row per MCP exchange, verbatim, for the
+    /// "what crossed" inspector. Additive, on-device, rolling-capped by the engine.
+    public var mcpAudit: [MCPExchange]
 
     public init(version: Int = PersistedState.currentVersion,
                 settings: Settings = .default,
                 session: SessionState = .idle,
-                log: [CompletedSession] = []) {
+                log: [CompletedSession] = [],
+                sessionLog: [SessionLogEntry] = [],
+                keptIdeas: [KeptIdea] = [],
+                mcpAudit: [MCPExchange] = []) {
         self.version = version
         self.settings = settings
         self.session = session
         self.log = log
+        self.sessionLog = sessionLog
+        self.keptIdeas = keptIdeas
+        self.mcpAudit = mcpAudit
     }
 
     public static let initial = PersistedState()
@@ -29,13 +44,18 @@ public struct PersistedState: Codable, Equatable, Sendable {
     // the whole load, so adding a new section never wipes a user's history. A
     // *malformed* field still throws — caught by StateStore, which backs up the
     // file rather than discarding it.
-    private enum CodingKeys: String, CodingKey { case version, settings, session, log }
+    private enum CodingKeys: String, CodingKey {
+        case version, settings, session, log, sessionLog, keptIdeas, mcpAudit
+    }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
         self.settings = try c.decodeIfPresent(Settings.self, forKey: .settings) ?? .default
         self.session = try c.decodeIfPresent(SessionState.self, forKey: .session) ?? .idle
         self.log = try c.decodeIfPresent([CompletedSession].self, forKey: .log) ?? []
+        self.sessionLog = try c.decodeIfPresent([SessionLogEntry].self, forKey: .sessionLog) ?? []
+        self.keptIdeas = try c.decodeIfPresent([KeptIdea].self, forKey: .keptIdeas) ?? []
+        self.mcpAudit = try c.decodeIfPresent([MCPExchange].self, forKey: .mcpAudit) ?? []
     }
 }
 
@@ -44,6 +64,13 @@ public final class SessionEngine {
     public private(set) var session: SessionState
     public var settings: Settings
     public private(set) var log: [CompletedSession]
+    /// The private replay log (Rung 4). Append-only; rides the snapshot to disk.
+    public private(set) var sessionLog: [SessionLogEntry]
+    /// The kept-ideas store (MCP-GATE Phase 0). Mutated only through `keep`/`ingest`/
+    /// `resolveKept`/`graduateKept`/`pruneResolved`; rides the snapshot to disk.
+    public private(set) var keptIdeas: [KeptIdea]
+    /// The MCP audit log (MCP-GATE Phase 0). Append-only via `logMCPExchange` (rolling-capped).
+    public private(set) var mcpAudit: [MCPExchange]
 
     private let clock: Clock
     private let parser: IntentParser
@@ -54,12 +81,28 @@ public final class SessionEngine {
         self.settings = persisted.settings
         self.session = persisted.session
         self.log = persisted.log
+        self.sessionLog = persisted.sessionLog
+        self.keptIdeas = persisted.keptIdeas
+        self.mcpAudit = persisted.mcpAudit
         self.clock = clock
         self.parser = parser
     }
 
     public func snapshot() -> PersistedState {
-        PersistedState(settings: settings, session: session, log: log)
+        PersistedState(settings: settings, session: session, log: log, sessionLog: sessionLog,
+                       keptIdeas: keptIdeas, mcpAudit: mcpAudit)
+    }
+
+    /// Record one shaped session start in the private replay log (Rung 4). Stamps
+    /// `when`/`tod` from the engine clock so the log's time line matches the rest of
+    /// the state. Called at the same point `learn()` fires.
+    public func logSessionStart(rawUtterance: String, summary: String, kind: IntentKind,
+                                source: LaneSource, confidence: Confidence,
+                                predicted: [Target], confirmed: [Target]) {
+        let now = clock.now
+        sessionLog.append(SessionLogEntry(
+            when: now, tod: TimeOfDay.from(now), rawUtterance: rawUtterance, summary: summary, kind: kind,
+            source: source, confidence: confidence, predicted: predicted, confirmed: confirmed))
     }
 
     // MARK: - Actions
@@ -113,22 +156,31 @@ public final class SessionEngine {
         }
     }
 
-    /// Would this target open immediately, get the friction pause, or be held?
+    /// Resolve a target to exactly one of three deterministic zones (ADR-0017) — no
+    /// user-tuned intensity dial. Membership decides; the user only curates the lists.
+    ///   • WALL (black): the "block list" (`kryptonite`) → `.block`. Checked FIRST, and
+    ///     ALWAYS — even with no session and in companion mode (ADR-0019): the block list
+    ///     is a STANDING wall, not a session-scoped one. The things you've decided don't
+    ///     belong here, full stop. Wins over any lane/safelist; escapable only by ⌃⌥⌘-Esc
+    ///     (or ending a session) — never the 🎟️ break (the break frees only the gray zone).
+    ///   • OPEN (white): safelist (always-allowed essentials) ∪ the session's open lane.
+    ///   • ONE-BREATH (gray): everything else off-lane → a single short pause
+    ///     (`frictionDelay`, ~8s ≈ one breath), then it opens. Behavior, not a setting.
+    ///     Session-scoped: with no intent set, off-lane apps flow freely (only the wall holds).
     public func decide(_ target: Target) -> AccessDecision {
+        // The block list ("kryptonite") is a STANDING wall — it does not require an active
+        // session, so it holds even idle / in companion mode (ADR-0019, amends ADR-0017's
+        // "for the whole session" framing for this list only). Checked before the phase
+        // guard so it bites everywhere; per-session "not this session" holds stay below it.
+        if TargetMatcher.matches(target, anyOf: settings.kryptonite) { return .block }
         guard session.phase == .focusing || session.phase == .expired else { return .open }
-        // Your standing rabbit-holes get the STRONG warm pause (escapable by waiting it
-        // out / the 🎟️ ticket), never a wall — the science default (SCIENCE §03, ADR-0005).
-        // It still wins over the lane + safelist, so a rabbit-hole is always slowed down.
-        if TargetMatcher.matches(target, anyOf: settings.kryptonite) { return .wait(settings.kryptoniteDelay) }
-        if let plan = session.plan, TargetMatcher.matches(target, anyOf: plan.blocked) { return .block }  // "not this session"
-        // Then the open lane.
+        // Per-session "not this session" holds (only exist mid-session).
+        if let plan = session.plan, TargetMatcher.matches(target, anyOf: plan.blocked) { return .block }
+        // The open lane.
         if TargetMatcher.matches(target, anyOf: settings.safelist) { return .open }
         if let plan = session.plan, TargetMatcher.matches(target, anyOf: plan.openFreely) { return .open }
-        // Off-lane: how present enforcement is decides a warm pause vs. a clean block.
-        switch settings.enforcementIntensity {
-        case .hard:              return .block
-        case .friction, .gentle: return .wait(settings.frictionDelay)   // gentle not yet differentiated
-        }
+        // Off-lane, but not blocked: one breath, then it opens on its own.
+        return .wait(settings.frictionDelay)
     }
 
     public func recordDetour() {
@@ -182,10 +234,19 @@ public final class SessionEngine {
         settings.safelist.removeAll { TargetMatcher.matches($0, target) }
     }
 
-    /// Take the next diminishing extension (5 -> 2 -> 1). Returns false when the
-    /// taper is exhausted, at which point we lock gently and record the session.
+    /// Buy more time. Mid-session ("more time" on the focus screen) just pushes the
+    /// deadline out by the first taper step, leaving the post-expiry taper untouched —
+    /// but only for a timeboxed session; an open-ended one has no deadline to extend
+    /// (and we must never silently *give* it one, which would start a countdown).
+    /// Once expired, this drives the diminishing taper (5 -> 2 -> 1); when it's spent
+    /// we lock gently and record the session. Returns false only when the taper's done.
     @discardableResult
     public func extend() -> Bool {
+        if session.phase == .focusing {
+            guard let deadline = session.deadline else { return false }   // open-ended → nothing to extend
+            session.deadline = deadline.addingTimeInterval(settings.taperSteps.first ?? 300)
+            return true
+        }
         guard session.phase == .expired else { return false }
         if session.taperIndex < settings.taperSteps.count {
             let add = settings.taperSteps[session.taperIndex]
@@ -226,6 +287,126 @@ public final class SessionEngine {
         ConsistencyCalculator.compute(log: log, now: clock.now)
     }
 
+    // MARK: - Kept ideas (MCP-GATE Phase 0: park the good)
+    //
+    // The additive half of the AI surface: catch an off-intent idea instead of blocking
+    // it, and reliably return it at a seam. An idea never auto-leaves `.kept`; only an
+    // explicit triage act resolves it (capture you can trust — brain_fry §5).
+
+    /// Catch an idea for later (the island's "later", or a manual capture). Stamps
+    /// `capturedAt` from the engine clock and denormalizes the live intent so the idea
+    /// remembers what it was kept FROM. MCP-GATE §4.4 path 1.
+    @discardableResult
+    public func keep(summary: String, capturedPrompt: String = "", source: KeptSource = .spawnFork) -> KeptIdea {
+        let idea = KeptIdea(summary: summary, capturedPrompt: capturedPrompt, capturedAt: clock.now,
+                            keptFromIntent: session.intent?.summary ?? "",
+                            keptFromKind: session.intent?.kind ?? .unknown, source: source)
+        keptIdeas.append(idea)
+        return idea
+    }
+
+    /// Ingest a `park_vector` inbox record (the relay's durable `park_<uuid>.json`).
+    /// IDEMPOTENT by id — a re-read or a launch-time reconcile of the same file is a
+    /// no-op — and it fills the intent context the relay can't see (Tier 0 keeps the
+    /// intent on-device) from the live session. Returns the resulting idea (existing or
+    /// new). MCP-GATE §4.4 path 2.
+    @discardableResult
+    public func ingest(_ inbox: ParkInbox) -> KeptIdea {
+        if let existing = keptIdeas.first(where: { $0.id == inbox.id }) { return existing }
+        let idea = KeptIdea(id: inbox.id, summary: inbox.summary, capturedPrompt: inbox.capturedPrompt,
+                            capturedAt: Date(timeIntervalSince1970: inbox.capturedAt),
+                            keptFromIntent: session.intent?.summary ?? "",
+                            keptFromKind: session.intent?.kind ?? .unknown, source: inbox.source)
+        keptIdeas.append(idea)
+        return idea
+    }
+
+    /// Still-waiting ideas (the only non-terminal status), newest first.
+    public func openKept() -> [KeptIdea] {
+        keptIdeas.filter { $0.status == .kept }.sorted { $0.capturedAt > $1.capturedAt }
+    }
+
+    /// Still-waiting ideas kept on/after `date` — the session-end seam ("what you kept
+    /// this session", passing the session's `startedAt`).
+    public func keptSince(_ date: Date) -> [KeptIdea] {
+        openKept().filter { $0.capturedAt >= date }
+    }
+
+    /// Still-waiting ideas kept today (the engine clock's calendar day) — the end-of-day
+    /// review seam.
+    public func keptToday(calendar: Calendar = .current) -> [KeptIdea] {
+        keptSince(calendar.startOfDay(for: clock.now))
+    }
+
+    /// Still-waiting ideas kept FROM an intent matching `summary` — the next-start recall
+    /// seam. Matches on Sørensen–Dice ≥ τ (reusing the ADR-0010 matcher); a normalized-
+    /// exact match scores 1.0, so "ship v1" recalls ideas kept from "ship v1 to 3 people".
+    public func keptFrom(intentSummary summary: String) -> [KeptIdea] {
+        let tokens = LearnedMapping.normalizedTokens(summary)
+        guard !tokens.isEmpty else { return [] }
+        return openKept().filter { idea in
+            let other = LearnedMapping.normalizedTokens(idea.keptFromIntent)
+            guard !other.isEmpty else { return false }
+            return LearnedLookup.diceCoefficient(tokens, other) >= LearnedLookup.fuzzyThreshold
+        }
+    }
+
+    /// Resolve a kept idea to a terminal status (the triage ritual) — stamps `resolvedAt`
+    /// from the clock and an optional hand-off note (the scope guardrail: capture +
+    /// triage, then hand off). Only a still-`.kept` idea can be resolved; a no-op
+    /// otherwise. Returns the updated idea.
+    @discardableResult
+    public func resolveKept(id: UUID, to status: KeptStatus, note: String? = nil) -> KeptIdea? {
+        guard status.isResolved,
+              let i = keptIdeas.firstIndex(where: { $0.id == id }), keptIdeas[i].status == .kept
+        else { return nil }
+        keptIdeas[i].status = status
+        keptIdeas[i].resolvedAt = clock.now
+        if let note { keptIdeas[i].handoffNote = note }
+        return keptIdeas[i]
+    }
+
+    /// Graduate a kept idea into a focus intent of its own ("make it today's focus"):
+    /// marks it `.graduated` and returns the parsed `Intent`, ready to feed `setIntent`.
+    /// Returns nil if there's no such still-kept idea.
+    public func graduateKept(id: UUID) -> Intent? {
+        guard let idea = keptIdeas.first(where: { $0.id == id }), idea.status == .kept else { return nil }
+        let intent = parser.parse(idea.summary)
+        resolveKept(id: id, to: .graduated, note: "→ became a focus")
+        return intent
+    }
+
+    /// Bump the resurface counter for ideas shown at a seam — the anti-guilt-graveyard
+    /// governor (the UI foregrounds an idea for an explicit decision at `resurfacedCount`
+    /// ≥ 3; it is NEVER auto-dropped). MCP-GATE §3 Phase 2.
+    public func markResurfaced(ids: [UUID]) {
+        for i in keptIdeas.indices where ids.contains(keptIdeas[i].id) { keptIdeas[i].resurfacedCount += 1 }
+    }
+
+    /// Trim resolved history to the most recent `max` (by `resolvedAt`). NEVER removes a
+    /// still-`.kept` idea — capture you can trust (brain_fry §5). MCP-GATE §3 Phase 2.
+    public func pruneResolved(max: Int = 200) {
+        let resolved = keptIdeas.filter { $0.status.isResolved }
+        guard resolved.count > max else { return }
+        let keepIDs = Set(resolved
+            .sorted {
+                let l = $0.resolvedAt ?? $0.capturedAt, r = $1.resolvedAt ?? $1.capturedAt
+                return l != r ? l > r : $0.id.uuidString > $1.id.uuidString   // stable: Swift's sort isn't
+            }
+            .prefix(max).map(\.id))
+        keptIdeas.removeAll { $0.status.isResolved && !keepIDs.contains($0.id) }
+    }
+
+    /// Record one MCP exchange for the "what crossed" inspector, rolling-capped at `max`
+    /// (the uncapped append-only NDJSON sidecar is a Phase-5 UI concern). `crossedIntent`
+    /// is frozen here so a later privacy toggle never rewrites history. MCP-GATE §5.2.
+    public func logMCPExchange(tool: MCPTool, inbound: String, outbound: String,
+                               privacy: MCPPrivacy, crossedIntent: Bool, max: Int = 500) {
+        mcpAudit.append(MCPExchange(when: clock.now, tool: tool, inbound: inbound,
+                                    outbound: outbound, privacy: privacy, crossedIntent: crossedIntent))
+        if mcpAudit.count > max { mcpAudit.removeFirst(mcpAudit.count - max) }
+    }
+
     // MARK: - Internals
 
     @discardableResult
@@ -252,12 +433,12 @@ public final class SessionEngine {
     private func finalize(_ base: Plan) -> Plan {
         var open = base.openFreely
         for t in settings.safelist where !TargetMatcher.matches(t, anyOf: open) { open.append(t) }
-        open.removeAll { TargetMatcher.matches($0, anyOf: settings.kryptonite) }   // a rabbit-hole never opens freely
+        open.removeAll { TargetMatcher.matches($0, anyOf: settings.kryptonite) }   // a set-aside target never opens freely
 
-        // Rabbit-holes (kryptonite) live in no plan lane — `decide()` checks the settings
-        // list first and gives them the strong pause directly. We only keep them out of the
-        // open + wait lanes so nothing short-circuits them to `.open`. safelist still wins
-        // over ordinary waits.
+        // Set-aside targets (kryptonite) live in no plan lane — `decide()` checks the
+        // settings list first and walls them directly. We only keep them out of the open +
+        // wait lanes so nothing short-circuits them to `.open`. safelist still wins over
+        // ordinary waits.
         var waits = base.waits
         waits.removeAll { TargetMatcher.matches($0, anyOf: settings.safelist) }
         waits.removeAll { TargetMatcher.matches($0, anyOf: settings.kryptonite) }

@@ -312,7 +312,16 @@ screens are unchanged. **Removed:** `Theme.capsuleBg` (superseded).
 
 ---
 
-## ADR-0008 — The standing "rabbit-hole" list is a strong friction pause, not a wall _(2026-06-28, accepted)_
+## ADR-0008 — The standing "rabbit-hole" list is a strong friction pause, not a wall _(2026-06-28, accepted; **SUPERSEDED by ADR-0017** 2026-06-30)_
+
+> **Superseded.** The standing list is now a **hard wall** ("set aside"), not a 90s
+> pause — see ADR-0017 for the re-decision and its science justification (the
+> commitment-device case the *founder* explicitly chose for *their own* designated
+> list; self-chosen neutralizes the reactance ADR-0008 worried about). The
+> born-in-flow capture, the create paths, and the three-tier `StandingTier` plumbing
+> below survive; only the *mechanism* (pause → wall) and the *name* (rabbit-hole →
+> set aside) changed.
+
 
 **Context.** The always-block standing list (`Settings.kryptonite`) resolved to
 `.block` — a hard wall, escape only via 🎟️/panic (ADR-0002). When we built the
@@ -369,7 +378,7 @@ Three directions were mocked (`mockups/home-{a-shelf,b-tiles,c-launcher}`); the
 **shelf** (full-width rows) won over the grid/orb-rail because rows give room for
 name + caption-less app icons + time without reading as a dashboard (the anti-feed
 ethos), and scale cleanly as favourites grow. Deleted B/C; the survivor is
-`mockups/home.html`.
+`mockups/theme-a-spotlight-full.html`.
 
 **Decision.** A new persisted concept **`Favourite`** (`IntentfulCore`): `id`,
 `glyph` (user-picked emoji), `name`, `intentText`, `targets: [Target]` (mixed
@@ -657,15 +666,537 @@ single source of truth; this is what changes:
 committed, editorial system with one scarce accent and one repeated primitive is the
 documented opposite of slop — and it ages better than trend chrome.
 
-**Consequences / status (HANDOFF — not yet in code).** No Swift written; mockups +
-this ADR are the spec. Recommended build order: **(0)** read this ADR + the four
-`theme-a-*.html` mockups + `Theme.swift`; **(1)** port tokens (palette, type, radii,
-motion) + kill glass; **(2)** `Orb` flat; **(3)** home (field + ledger + assemble-on-
-type); **(4)** shaping (apps/sites); **(5)** focusing (ring-with-time + controls +
-more-time popover); **(6)** island (3 states); **(7)** friction/block; **(8)** complete.
-Re-baseline `intentful-snapshot` PNGs as you go. **Open decisions:** ① **accent —
-terracotta `#B1472B`/dark `#CF6044` vs muted steel-blue `#2F5D8A`/dark `#5B93CC`**
-(the live question; muted-blue chosen specifically to dodge the AI indigo-500 tell —
-compare `*-blue.html`); ② destination dark-mode (mockups are light-only); ③ the
-licensed shipping typeface; ④ does a chosen 🎟️ break pause the focus clock (ADR-0012,
-proposed yes). Updated `CLAUDE.md` design rule + the design-system memory to point here.
+**Consequences / status (IMPLEMENTED 2026-06-30).** Ported across the whole app in
+`Sources/IntentfulUI`, not just tokens. **Accent resolved → muted steel-blue
+`#2F5D8A` (light) / `#5B93CC` (bright, on the black island), soft `#2F5D8A14`** —
+chosen over terracotta because terracotta's hue collides with the semantic `block`
+red `#A8492F`, and steel-blue also dodges the AI indigo-500 tell. Done: **(1)** tokens
+(flat paper palette, `Motion`, lowered radii + `field` ~17, `rounded` → SF grotesque,
+`mono` for figures); **glass fully removed** — `GlassSurface` + `.glass*` deleted,
+replaced by `SolidSurface`/`.paperCard`/`.paperPill`; the legacy
+`bg`/`warm`/`text`/`inkOnWarm`/`selected`/`Surface` aliases are gone (no compat shims
+remain). **(2)** `Orb` flat (breathing core + static ring, no glow). **(3)** home
+(command field w/ soft lift, ledger rows, assemble-on-type — no "shaped this for you"
+narration, ADR-0011). **(4)** shaping (apps/sites, `applications`/`websites` divider
+rules, flat-accent monogram fallback — no blue→purple gradient). **(5)** focusing
+(accent ring-with-time, ghost/accent controls). **(6)** island + capsule (black,
+`accentBright` ring + buttons w/ `onAccentBright` ink, mono time). **(7)** friction/
+block stay ambient (system material). **(8)** complete (big accent-mono figure,
+ghost+accent buttons — killed the all-caps "YOU DID IT" + orange-glow check). All
+Title-Case / ALL-CAPS user copy lowercased to the locked voice. **App icon + logo
+replaced:** coral-orb-on-green → the flat steel-blue aperture on paper (`AppIconArt`,
+rendered 1024 via the snapshot harness → `Resources/AppIcon.icns` + `.appiconset` +
+`web-ext/icons`). `swift build` clean (0 warnings) · 34 tests pass · `intentful-snapshot`
+re-baselined. **Still open:** ② destination dark-mode (light-only for now); ③ the
+licensed shipping typeface (SF stands in); ④ does a chosen 🎟️ break pause the focus
+clock (ADR-0012, proposed yes). **Harness caveat:** ImageRenderer can't rasterize
+AppKit-backed views (`TextField`, the island's `HoverProbe`) — they show as a yellow
+placeholder in snapshots only; the running app renders them normally.
+
+---
+
+## ADR-0014 — Keyboard-first: every action has a ⌘-shortcut, the field is always focused _(2026-06-30, accepted)_
+
+**Context.** With the Home becoming a command field (you type your intent and press
+↵), the founder asked to lock in a **power-user, keyboard-driven dogma** across the
+app — "make everything extremely shortcutty" — and to pick best-practice bindings
+(e.g. ⌘D for duration, ⌘R for recall, plus add/settings).
+
+**Decision — the dogma.**
+1. **Keyboard-first, mouse-optional.** Every action reachable by click is also
+   reachable by a shortcut. The mouse is never the *only* path.
+2. **The command field is always focused** on Home, so **bare keys type the intent**
+   and **every command is ⌘-modified** — no modes, no conflicts. **Return = the act**
+   (start the session). **Esc = dismiss/cancel** (close a popover, clear the field).
+3. **Honor macOS law** — never reassign a system-sacred shortcut: **⌘,** = Settings,
+   **⌘.** = cancel/stop, **⌘/** = the shortcut cheat-sheet. (These aren't ours to pick.)
+4. **Self-teaching discoverability — three macOS-native layers, no webby hover tooltips.**
+   (a) The **menu bar** is primary: every command + its key, via a SwiftUI
+   `Commands`/`CommandGroup` (free, expected, where Mac users look). (b) **Hold ⌘ to
+   reveal** — while the modifier is down, each affordance fades in its key *in context*
+   (a badge under/over the control), gone on release; no permanent clutter, no slow
+   help-tags. A faint persistent "⌘ hold for shortcuts" hint teaches the trick itself.
+   (c) **⌘/** opens a full cheat-sheet overlay. Bindings sit on `.keyboardShortcut()`;
+   the inline `start ↵` affordance pattern stays.
+5. **Mnemonic where possible** — the binding should *say* what it does.
+
+**The binding map (v1).**
+
+| scope | key | action |
+|---|---|---|
+| global | **⌘,** | settings _(macOS law)_ |
+| global | **⌘/** | keyboard cheat-sheet overlay |
+| global | **⌃⌥⌘⎋** | panic _(exists; global hotkey)_ |
+| home | _type_ | the intent (field always focused) |
+| home | **⏎** | start the session — the act |
+| home | **Esc** | clear field / dismiss popover |
+| home | **⌘D** | duration popover (5 · 15 · 30 · custom) |
+| home | **⌘K** | add an app or site (omni-add; the command-palette idiom) |
+| home | **⌘R** | recall recent / saved intents (**↓** in an empty field does the same) |
+| home | **⌘⌫** | remove the last-added tool _(reserved)_ |
+| in-session | **⌘.** | step away _(ties to ADR-0012)_ |
+| in-session | **⌘J** | get out of jail (break) |
+| dev | **⌘⇧D** | debug screen |
+
+**Why these.** ⌘K is the de-facto "quick-add / command palette" key (Linear, Slack,
+Notion, VS Code) and our omni-add *is* a mini palette — instant familiarity. ⌘D/⌘R/⌘J
+are mnemonic (Duration, Recall, Jail). ⌘R's usual "reload" meaning is moot — a native
+gate app has nothing to reload — so we reclaim it for Recall. ⌘⇧D keeps Debug off the
+prime ⌘D slot.
+
+**Consequences / status.** Mockup `theme-a-home.html` wires **⌘D**, **⌘K**, **Esc**
+live + shortcut tooltips; the rest are reserved (no functionality yet, per founder).
+Governs the SwiftUI port: bindings via `.keyboardShortcut()` + a `CommandGroup`, every
+affordance labelled with its key, and a ⌘/ cheat-sheet screen. Interacts with ADR-0012
+(in-session controls) for the ⌘. / ⌘J bindings.
+
+---
+
+## ADR-0015 — Developer ID / non-sandboxed distribution (locked) _(2026-06-30, accepted)_
+
+**Context.** Distribution model was an open 🍎 line item (`PLAN.md`: "App Store vs
+Developer ID → Developer ID"), previously justified only as a *consequence of
+enforcement* (closing other apps and the system-extension/`CGEvent` tier can't run
+inside the App Store sandbox). A second, independent driver has since emerged:
+**personalization wants to read browser history** to learn what a user's intents
+actually map to ("plan holiday" → *this* user's real Skyscanner + travel doc, not a
+generic catalog guess). The sandbox forecloses both. The founder has now **locked
+non-sandboxed / Developer ID** as the direction, so this is promoted from a plan line
+to an ADR with its full rationale.
+
+**Decision.** intentful ships as a **Developer ID-signed, notarized, non-sandboxed**
+app distributed **outside the Mac App Store**. The App Store / MAS sandbox is ruled
+out for v1.
+
+**Why — two independent pillars, either sufficient on its own.**
+1. **Enforcement.** The dangerous-tier mechanisms require host capabilities the sandbox
+   denies: terminating/hiding other apps, a NetworkExtension content filter, and the
+   shield + `CGEvent` tier (ADR-0003, ADR-0004). None are reachable from a sandboxed
+   MAS build.
+2. **Personalization (history reading).** Learning intent→tools from real behavior
+   needs to read the browsers' on-disk history:
+   - **Chrome / Brave** — SQLite at `~/Library/Application Support/.../History`. **Not**
+     TCC-protected: a non-sandboxed app reads it with **no permission prompt** (copy the
+     file aside while the browser holds its lock). The zero-friction personalization win.
+   - **Safari** — `~/Library/Safari/History.db`, behind **Full Disk Access** (TCC).
+     Reachable *only* by a non-sandboxed app after the user grants FDA. No Safari-history
+     entitlement exists; FDA is the only door. A sandboxed app cannot get there at all.
+   Reads stay 100%-on-device (SQLite → on-device LLM); nothing is exfiltrated — a story
+   a cloud competitor structurally can't match.
+
+**Consequences / trade-off.**
+- **No Mac App Store presence** for v1 — we forgo MAS discovery/billing and accept
+  manual Developer ID + notarization in the release pipeline.
+- Unlocks the full enforcement ladder (ADR-0003/0004) and the history-seeded
+  personalization path (browser history = **cold-start** the LearnedMappings;
+  the `web-ext/` extension = **sustain** them — two writers, one store).
+- **Permission asymmetry to design around:** Chrome/Brave history is free; Safari needs
+  an FDA prompt. Onboarding should treat the history scan as an explicit, confirmable
+  **one-time onboarding step** ("here's what we learned — edit it"), not a silent
+  background read on a timer (honest, gives a confirmation surface, avoids creepiness).
+  *(History-import UX — onboarding scan vs ongoing — is still open; flagged for its own
+  ADR when the personalization session lands the design.)*
+
+---
+
+## ADR-0016 — Home is a command field, intent-first (supersedes ADR-0009's favourites shelf) _(2026-06-30, accepted)_
+
+**Context.** ADR-0009 made Home a cultivated **shelf** of favourites (full-width
+rows you browse and tap). The product thesis then shifted: Home should not be a menu
+that *entices* you to do something — it should be a **command field** that asks you
+to **declare** an intent ("what are you here to do?"), you type, you press ↵. A shelf
+of pickable starting positions is itself a small attention surface (a thing to scan
+and choose among); the command field removes that — there is one thing to do, and it
+is to say what you came for. The interaction was prototyped and approved in
+`mockups/theme-a-home.html` (open it; hold ⌘ for the reveal). This builds on the
+paper/command-field visual language (ADR-0013) and the keyboard-first dogma (ADR-0014),
+and keeps the inline-shaping spine (ADR-0010) intact.
+
+**Decision.** Home is a single **command field**, centered, the hero. The session
+**assembles itself under the field as you type** (show-don't-tell, ADR-0011 — the
+chips ARE the shaping, no narration, no card box), and **↵ starts it**. Favourites &
+history survive only as **technical concepts — recall + learning — never as a
+browsable shelf.**
+- **Command field** (one soft shape, soft neutral lift): placeholder *is* the question;
+  `start ↵` affordance on the right that lights only once a lane exists. Every keystroke
+  → `refreshInline()` (ADR-0010).
+- **The assembled lane** under the field (no box): a reflowing row of a **clickable
+  duration chip** · real app-icon tiles (ADR-0005) · site globe-well chips · a dashed
+  `＋`. Per-chip remove on hover.
+- **Duration popover** (⌘D / click the chip): presets 5 · 15 · 30 · custom; sets
+  `durationChoice`, the chip reflects it live.
+- **Omni-add** (⌘K / the ＋): one little command line with a **unified type-ahead over
+  installed apps (real icons) AND common sites (globe)**; ↑↓/↵ pick, Esc cancels.
+  **The only add path from Home** — Screen B's grid is no longer reached from Home
+  (`ShapingView` stays in the codebase for now but is unlinked here).
+- **History as quiet autocomplete** (recall, not a shelf): typing completes past intents
+  (`favourites` + `homeRecents`) inline; a saved favourite shows a "saved" marker; ↓ in
+  an empty field (or ⌘R) surfaces recents. Selecting one restores the **exact lane** via
+  the per-intent `LearnedMapping` and pins its saved targets so the debounced refine
+  can't yank them (ADR-0010). No misleading per-row duration figure (we only store
+  *achieved* minutes, not a *planned* one — showing it would restate data we don't honor).
+- **Corners**, plain (no frame/pill): `debug` bottom-left, `get out of jail free` (ticket
+  SF Symbol) bottom-right, a faint `⌘ shortcuts` hint bottom-center. The favourites/history
+  shelf + its bottom utility bar are **removed from Home**.
+- **Keyboard layer** (ADR-0014): the field is always focused so bare keys type the intent;
+  every command is ⌘-modified, exposed in a menu-bar `Commands`/`CommandMenu` (↵ start ·
+  Esc dismiss · ⌘D duration · ⌘K omni-add · ⌘R recall · ⌘J jail · ⌘, settings · ⌘/
+  cheat-sheet · ⌘⇧D debug), with a **hold-⌘ reveal** (key badges fade in on each affordance)
+  and a ⌘/ cheat-sheet overlay. Arrow/return/esc navigation over the always-focused field +
+  the omni list is driven by an `NSEvent` local key monitor (because `onKeyPress` on a
+  focused `TextField` is unreliable for arrows/return); hold-⌘ uses a `.flagsChanged` monitor.
+
+**Why.** The command field embodies the product thesis better than a shelf: declaring
+an intent is the act, and a blank field that asks the question is the most honest, lowest-
+attention surface for it (it doesn't sell you on options). Favourites-as-learning still
+pays off — the inline lane is warm on repeats — without a feed-shaped browsing surface the
+app is supposed to free you from. The spine is untouched: still *understand → build lane →
+decide → render*; only "Home" changed shape.
+
+**Why these mechanics (the non-obvious bits).** Volatile Home UI state lives in a
+`HomeKeys` reference type, not view `@State`, so the long-lived event monitors read/write
+*live* values rather than a stale captured snapshot. A `recalling` guard suppresses the
+draft's `onChange` re-entry when a recall selection sets the field programmatically — else
+SwiftUI's `onChange(of: draft)` would re-derive the lane over the restored one and re-open
+the dropdown. Duration/omni popovers restore field focus on close (a popover takes key
+window) so the keyboard layer keeps working, and the menu commands that open them are
+gated on a present lane so they can't strand an anchorless, invisible popover state.
+
+**Consequences / status (IMPLEMENTED 2026-06-30).** New
+`Sources/IntentfulUI/Home.swift` (the whole command-field Home: `GateView`, `HomeKeys`,
+`HomeContent`, command field, assembled lane, `InlineToolChip`, `InlineFlow`,
+`OmniAddPopover`/`OmniRow`, `DurationPopover`, `RecallDropdown`, `HomeTopBar`,
+`CheatSheetOverlay`, `KeyBadge`/`Kbd`, the key monitor). `Screens.swift` slimmed to the
+in-session/nav screens; the favourites-shelf views (`FavouriteRow`/`RecentRow`/
+`AddFavouriteRow`/`AddFavouriteSheet`/`PickTile`/`MemberIcon`/`UtilPill`/`ChipButton`/
+`FavSheet`) removed. `Theme.swift`: `BrandMark` (ringless 16s 4-phase breathing logo,
+honours reduce-motion). `SessionViewModel`: `addInlineApp`/`addInlineSite`/`omniResults`/
+`inlineDurationMinutes`/`inlineDurationLabel`/`recallItems`/`recall`/`pendingHomeCommand`/
+`showCheatSheet`/`HomeCommand`/`RecallItem`. `IntentfulApp`: the menu-bar `Commands`.
+Snapshots re-pointed (`1-gate` / `1b-gate-typed` / `1d-home` render the new `GateView`).
+`swift build` clean (0 warnings) · **34 core tests green** · real app launches clean.
+A 4-dimension adversarial review (16 agents) ran against the port; its 8 confirmed
+findings (recall lane-clobber, stranded ⌘K/⌘D state, popover-close focus loss, recall
+re-open, stale omni query, raw-opacity halo, misleading duration hint) are all fixed.
+**Supersedes ADR-0009** (the favourites shelf): `Favourite` the model + the VM methods
+remain (recall reads them; a future "save as favourite" can repopulate them), but the
+**browsable shelf UI is retired**. **Still open:** the favourites *creation* entry point
+(deferred with the shelf — there is no in-app way to make a favourite now, so the "saved"
+recall marker is forward-compatible until a Done/shaping "save as favourite" lands);
+per-chip staggered entrance (the lane fades as a whole today); the ⌘/ cheat-sheet copy and
+the reserved ⌘⌫ binding.
+- iOS later is a separate sandbox regime entirely; this ADR is macOS-scoped.
+
+
+## ADR-0017 — Three deterministic zones (open · one-breath · wall); friction is behavior, not a user dial _(2026-06-30, accepted; supersedes ADR-0008, amends ADR-0002/0012)_
+
+**Context.** The model sat *between* two stances: an off-lane reach resolved by a
+user-set `EnforcementIntensity` dial (`gentle`/`friction`/`hard`), the standing
+list was a 90s *pause* (ADR-0008), and the generic friction was 30s/90s — numbers
+SCIENCE.md flags as adages, not findings. The founder, re-reading the science,
+collapsed this to a sharper thesis: stop asking the user to *tune* friction. Make
+access a deterministic function of **which of three zones** a target is in, where
+the zones are the only thing the user curates.
+
+**Decision.** `decide()` resolves a target to exactly one of three zones, by list
+membership, with **no intensity dial**:
+
+1. **open (white)** — `safelist` (always-open essentials) ∪ the session's
+   `plan.openFreely` (the intent's apps & sites). Opens instantly, no friction.
+2. **one-breath (gray)** — *everything else off-lane.* A single **8-second** warm
+   pause (≈ one deep breath; `frictionDelay` 30 → **8**). This is **behavior, not a
+   setting** — there is no list and no dial for it. The reach you didn't plan but
+   didn't forbid (checking tomorrow's weather mid-email) gets one breath, then opens.
+3. **wall (black)** — the standing **"set aside"** list (`Settings.kryptonite`, the
+   list the VM already exposes as `blocklist`). A **hard `.block`** for the whole
+   session — *not* the 90s pause ADR-0008 made it. The things you've decided don't
+   belong in your sessions. Escapable only by **ending the session** or the
+   **⌃⌥⌘-Esc panic** — **not** by the 🎟️ break and **not** by step-away (the wall
+   stays a wall during a break; the break frees only the gray zone). The per-session
+   manual hold (`plan.blocked`, "not this session") also resolves `.block`.
+
+Order: **wall first** (a set-aside target wins over any lane/safelist), then open,
+then the gray one-breath default. `EnforcementIntensity` is **removed from the
+Settings UI and from `decide()`** (the field stays in the model for tolerant-decode /
+loss-resistance, ADR-backend, but is dead — never read).
+
+**The gray pause UX (the science correction, locked).** The dismantling of *one sec*
+(PNAS 2023) found the **escape did the most work**, the **time-delay worked**, and the
+persuasive "reflect on this" copy added little. So on the one-breath surface:
+- the **hero is the escape** — a prominent **"← back to {intent}"**;
+- the **"open anyway" button is disabled and *breathing* for the full 8s**, then
+  enables (the time-delay, made visible — honors reduce-motion);
+- the reflective line — *"is this part of {intent}?"* — is a **quiet subtitle**, never
+  the hero (the science says it can't carry the weight; the escape does).
+
+**Naming (science-grounded).** The black list is **"set aside"** in all user copy —
+never "blacklist"/"blocked"/"rabbit-hole". Rationale (science/03 reactance + autonomy,
+science/06 self-compassion, ADR-0006): the label must read as **an act a free, capable
+person took** (curation), not a craving being policed. "done with these"/"quit"/"swore
+off" are recovery-speak that center the *struggle with the substance* — the addict's
+frame, not the free person's. "set aside" is agentic, present, literally accurate
+(per-session, editable between sessions), and shame-free. Wall-moment copy:
+**"you asked to keep this shut."** (The retired ⏸-suspend tier is unaffected — it's a
+start-time *cue-clear* (science §4), orthogonal to the open/breath/wall access spectrum.)
+
+**Why.** A user-tuned intensity dial is the wrong locus of control: people won't (and
+shouldn't have to) calibrate friction seconds. Autonomy lives in **what goes on the
+lists**, not in a slider — and *list-authorship* is exactly the self-chosen property
+that neutralizes reactance (science/03). The wall is now honest to the
+commitment-device evidence (Ariely 2002): a self-designated set-aside list, bound for
+the session, un-flippable mid-break — that's the device that actually works, and the
+reactance ADR-0008 feared is answered by "you chose this list yourself." The 8s breath
+is *better* supported than the old 30/90s (the *one sec* study used a short breath; our
+old numbers were adages). Three zones the user curates > a dial the user tunes.
+
+**Consequences / status (IMPLEMENTING 2026-06-30).** Spine: `SessionEngine.decide()`
+returns wall/open/breath (intensity branch deleted); `Settings.frictionDelay` default
+8; `kryptoniteDelay` retired from the decision path. Surfaces: (1) **block page** /
+interstitial → the set-aside wall + one-breath variants; (2) **notch island** actuator
+→ gray = 8s breathing-disabled "open anyway" + escape-hero, black = wall (no open
+button); (3) **Settings** → intensity dial removed, lists reframed to "always open" +
+"set aside" (+ the suspend cue-clear tool); (4) **zone logic** as above. Voice:
+"set aside" + "you asked to keep this shut" fold into CLAUDE.md. Engine tests updated
+(set-aside → `.block`; gray off-lane → `.wait(8)`; no dial). **Supersedes ADR-0008**
+(pause → wall), **amends ADR-0002** (the standing list now genuinely uses `.block`, as
+ADR-0002 originally modeled before ADR-0008 softened it) and **ADR-0012** (clarifies the
+🎟️ break frees gray only, never the wall).
+
+**AMENDMENT (2026-06-30) — naming: "set aside" → "block list"; and the third list is cut.**
+After building the settings mockup (`mockups/theme-a-settings.html`, the UI source of
+truth), two refinements:
+1. **The black list is named "block list" in all user copy, not "set aside."** On reflection
+   the science argument for "set aside" doesn't hold: reactance/autonomy (science/03) argues
+   for *self-authorship* (the user builds the list), **not** for a particular word — and a
+   self-built "block list" is self-chosen by definition. "block list" is plain (ADR-0011),
+   honest, and matches how the founder actually thinks ("crap I never want to visit again").
+   The anti-addict-framing rule still stands, but it only ever banned *recovery-speak*
+   ("done with these" / "quit" / "swore off"), which centers the craving — "block list" is
+   neutral tooling language, not that. **The split that matters:** the *list/noun* is plain
+   ("block list" / "add to block list" / "block this"); the *in-the-moment wall copy stays
+   warm and self-authored* — **"you asked to keep this shut,"** never a punitive red "BLOCKED."
+   The positioning risk (block = the vocabulary of Freedom/Cold-Turkey) is answered by keeping
+   the *experience* warm, not by euphemizing a settings label. ("blacklist" stays banned — jargon.)
+2. **The standing `suspend` tier is removed** (UI + `Settings.suspendList` + `suspendStanding()`
+   + `StandingTier.suspend`). The settings page is now exactly **two curated lists**
+   (always allowed / block list); the grey one-breath zone is **not surfaced** (it's behavior,
+   a consequence of the two lists — ADR-0011 show-don't-tell; the earlier "how a session holds
+   the line" explainer card is also dropped). Cue-clearing survives as the per-session
+   **clear-space screen** (`ClearOnStart` — `.suspend`/`hideOthers()` kept), which is the right
+   home for it (it acts on what's open *now*, not a standing list). Dropping the field is
+   loss-resistant (an old `suspendList` key just isn't decoded). Timing moved to a footer line;
+   the "what intentful remembers" + "when you start" cards are not in the mockup (model/data
+   retained, just unsurfaced — re-addable). `StandingTier` is now `{allow, block}`.
+
+**AMENDMENT (2026-06-30) — the wall's OS-enforced "won't even open" tier is a macOS dead end (Family Controls); the host-safe actuators that render the zones (apps + web).**
+The wall (block list → `.block`) raised the obvious question: can we *truly prevent* an
+off-lane app from launching — no window flash — beyond the reversible `hide()`? Resolved after
+a feasibility spike (`spike/family-controls/`, reproducible via `run-probe.sh`):
+
+1. **Family Controls / ManagedSettings app-shielding does NOT exist on macOS.**
+   `AuthorizationCenter`, `ApplicationToken`, and `ManagedSettingsStore` are
+   `@available(macOS, unavailable)`; `FamilyActivitySelection` and `FamilyActivityPicker` are
+   absent from the macOS module entirely (the probe reports "cannot find in scope"). Either way
+   the whole app-shielding stack is unusable on macOS (15 + 54 `@available(macOS, unavailable)`
+   marks in the SDK's own swiftinterfaces, plus the missing selection/picker types); Mac Catalyst
+   is no escape — `FamilyControls` has no `macabi` interface. It's **iOS/iPadOS only.** So the
+   easy, Apple-blessed app-blocker that makes iOS focus apps simple is unavailable to a native
+   macOS app — full evidence + re-orientation in `spike/family-controls/FINDINGS.md`. This
+   **amends ADR-0003**: the "unpause the dangerous tier for apps" path the founder flagged reduces,
+   on macOS, to exactly two options — **host-safe** (no true exec-prevention) or **Endpoint
+   Security** (deny `ES_EVENT_TYPE_AUTH_EXEC`, the only consumer-self-serve / non-MDM macOS API
+   that gives a true no-flash block — but the hard EDR road: org account + DUNS, the special
+   entitlement Apple may decline for a focus app, a root system extension, signing + notarization,
+   SIP-off VM testing). Nothing self-serve in between (MDM/supervised config could also shield but
+   needs device enrollment — not a consumer app). ESF stays parked ("later, only if
+   host-safe proves insufficient"); `FAMILY-CONTROLS.md` is marked INVALID with this verdict.
+
+2. **The app actuator renders the wall host-safely (the maximum without an entitlement).**
+   `AppActivationWatcher.handle()` hides instantly + re-hides on every re-activation, and for a
+   **wall** target that was a **fresh launch** (the `didLaunch` notification — it just opened, no
+   unsaved work yet) it also graceful-`terminate()`s it, so it doesn't linger hidden. It **never**
+   quits an already-running app (reversible `hide()` only → zero data-loss), and stays bounded by
+   the dev-guard armed set + the ⌃⌥⌘-Esc panic. This is ENFORCEMENT.md tier-1, now the standing
+   app-wall render (ESF would be the tier on top, if it ever lands). The remaining brief flash is
+   the documented macOS limitation only ESF removes.
+
+3. **The gray one-breath app surface grew up.** The island's gray-blocking state is now the
+   LARGEST state: the **intent is the anchor** (big "focusing on …"), the app is named, the
+   reflective **"is {app} part of this?"** is a quiet subtitle, the **"← back to {intent}"** escape
+   is the filled hero, and **"open anyway" breathes-disabled for the 8s**, then enables. The wall
+   state stays compact ("you asked to keep this shut", escape only). (Science unchanged — the
+   escape + delay do the work; the question stays quiet.)
+
+4. **The web renders the same zones, per-host (realizes ADR-0004's extension layer (E1) with
+   these zones; the NEFilterDataProvider system-filter floor (E2, VM + entitlement) is still
+   future — so this is the warm friction layer, not yet the robustness floor).** The lane
+   (`LaneFile`/`syncLane`) now carries `walls` ⊆ `block`: a host whose `decide()` is `.block` is
+   the wall, a `.wait` host is the gray breath. The bridge forwards `walls`; `web-ext/background.js`
+   bakes `&mode=wall|breath` into the redirect; `web-ext/blocked.html` (rewritten to the ADR-0013
+   paper language — the legacy pine/coral orb retired) renders the **wall** ("you asked to keep
+   this shut", escape only, no "open anyway") vs the **breath** (intent anchor + quiet subtitle +
+   an 8s breathing "open anyway", then it opens via the worker's `allowOnce`). Loss-resistant: an
+   older lane without `walls` renders every blocked host as the breath. A host moved into the wall
+   mid-session has its prior "open anyway" exception pruned, so the priority-1 wall redirect isn't
+   silently overridden by a stale priority-3 allow (background.js). **Safari:** the `web-ext/`
+   JS/HTML is shared and Safari-compatible as-is; only the native-messaging transport differs (the
+   containing app's `SafariWebExtensionHandler`, not Chrome `connectNative`) — wrapper deferred,
+   runbook in `web-ext/README.md`.
+
+(Orthogonal but shipped alongside: the per-session clear-space screen — ENFORCEMENT.md / the
+`ClearOnStart` cue-clear, science §4 — no longer naively assumes a graceful quit worked; it
+confirms actual termination and surfaces an app that's still holding a save dialog, and the
+activation watcher suppresses parking for an app being triaged on that screen so you can bring it
+forward to save. That's cue-clearing, not the access zones — recorded here only for proximity.)
+
+---
+
+## ADR-0018 — App/site selection is behavioural, not LLM-driven: cold start = an on-device usage ensemble; the model only translates _(2026-06-30, accepted; **inverts AI-SHAPING §4**; evidence: `eval/personalization/`)_
+
+**Context.** AI-SHAPING §4 put the on-device LLM at the centre of app-picking: classify
+the intent into category tags, resolve tags → installed apps. The founder's reframe
+(and a head-to-head spike — `eval/personalization/`, 15 methods on the same simulated
+users, then an independent 5-critic adversarial audit) showed that's the wrong frame.
+**The hard part isn't understanding the words — it's that the right app-pick is
+*unknowable* from the words or `/Applications`.** "code the parser" → Xcode looks right
+and is dead wrong; the real stack is VSCode + Claude Code (CLI). The signal lives in the
+person's *behaviour over time*, not the sentence. So this is a **cold-start
+personalization problem, not an NLP problem**, scored on the brutal behavioural metric
+**corrections-to-convergence**, not accuracy-on-a-label. Verified on Daan's machine:
+`kMDItemUseCount` reads **VSCode 162 vs Xcode 14** — the trap dies cold, zero sessions,
+zero LLM. (Full evidence + numbers in `FINDINGS.md`; the plain-language case in
+`STRATEGY.md`. Both are the durable record — read them, not this summary.)
+
+**Decision.** App/site selection contains **no generative LLM.** Two clocks:
+
+1. **Cold start (first sighting of an intent)** → the **on-device behavioural ensemble
+   prior**, not the famous-app base table (the spike proved the base table *hurts*:
+   it confidently shows famous-but-wrong apps the user then deletes — cold 3.43 vs the
+   dumb baseline 2.66). The prior is `UsagePrior` (pure `IntentfulCore`): a keyword→
+   category read of the *words* (`CategoryInference`, never the LLM), then the user's
+   most-used **installed** apps in that category, ranked by an **ensemble** —
+   `kMDItemUseCount` + `kMDItemLastUsedDate` recency + currently-running + our own
+   activation counter (`Settings.appUsage`). Not one attribute: ≈half of apps read a
+   null use-count, so the ensemble fills the gaps; when behaviour is silent the single
+   most-famous installed app is the honest floor. Top pick + co-tools within 50%.
+2. **Repeats** → the watch-loop: the lane the user **confirmed** last time, retrieved
+   and replayed (recency-weighted), converging to zero edits by sighting 2–3. Loop 1
+   (`LearnedMapping` / `LearnedLookup` / `SessionViewModel.learn`) **already ships
+   this**; sharper recency-weighted retrieval is **Rung 2 (deferred)**.
+
+The generative LLM keeps **only the fields where the signal IS in the words**: `minutes`,
+`kind`, and exclusions ("no slack"). It **never names an app.** (An optional first-party
+*encoder* — Apple `NLEmbedding`, not a generative model — is a ~11% repeat-matching
+booster, **Rung 5, deferred**, taken only if the replay log proves it's worth it.)
+
+**A measurement spine, from day one (Rung 4).** Loop 2 — improving the *method* without
+experimenting on the user — needs ground truth, so every shaped session writes one
+private, on-device `SessionLogEntry` `{when, tod, rawUtterance, summary, kind, source,
+confidence, predicted, confirmed}` (`PersistedState.sessionLog`, additive + tolerant-
+decode, never transmitted). `intentful export-log` (and a 🛠 debug button) dump it as JSON
+that `eval/personalization/replay.py` replays through the exact spike harness, answering
+the two named falsifiers on real data: (1) does real `kMDItemUseCount` rank the
+*confirmed* tool first? (2) how often does the user name the tool in the utterance
+(≥~75% ⇒ a substring extractor wins — still no LLM)? Favourite/recall starts are excluded
+(restores, not predictions).
+
+**Why.** A generative model can only reach for *"the famous app for this kind of task"*
+— wrong for anyone with their own stack, and it never improves (its 50th guess = its
+first). Watching is wrong at first too but reaches zero edits in 2–3 sessions and stays
+there: **compounding beats cleverness.** The spike is unambiguous (cum normalized to the
+dumb baseline=1.00, lower better): every generative-FM-as-picker variant loses — fame-
+ordered 0.88, *fairly* modelled with true population-modal world-knowledge 0.81 — to every
+behavioural/retrieval method; the zero-dep champion `Lex+Use` scores **0.56**. At cold
+start a free `kMDItemUseCount` read **ties** the best-possible prompt (both ≈1.99); on
+repeats watching wins decisively (converges by sighting 2 vs the FM's 5, with 30%+ of
+intents never converging under it). The audit overturned exactly one overclaim ("no model
+anywhere beats a perfect embedder" — a realistic *encoder* wins the repeat path by ~11%,
+which is why the encoder is left open as Rung 5, not killed); the **product** claim — no
+generative FM in the pick, behaviour owns cold start — survived every critic. 100% on-
+device isn't privacy theatre; it's a structural moat a cloud competitor can't copy.
+
+**Scope of validity (the honest boundary).** Holds for **idiosyncratic makers**
+(`obvious_frac ≈ 0.35`, recurring intents, reasonably reliable use-count). It weakens
+toward the baseline — but **never inverts to an FM win** — at high novelty / high intent-
+count / high drift; under a cost that punishes confident-wrong picks the FM only *edges*
+the champion at `obvious_frac = 1.0` (everyone uses the famous app), which is not the
+beachhead. The cold-start prior also can't see CLI tools (no `.app` → no use-count) — that
+blind spot is the watch-loop's job from session 1, by design. The replay log exists to
+catch it if real usage falls outside this box.
+
+**Consequences / status (Rung 1 + Rung 4 SHIPPED 2026-06-30).** New pure-core
+`UsagePrior.swift` (`IntentCategory`, `CategoryInference`, `UsageCandidate`, the ranker)
+and `SessionLog.swift`; `LearnedLookup.resolve` gains a `usageCandidates:` param and a new
+`LaneSource.coldStartUsage` (fires only when nothing learned applies — a learned
+correction always wins); the system reader `IntentfulIntelligence/UsageSignals.swift`
+(`@MainActor` snapshot + `nonisolated` off-main metadata reads, warmed at launch so typing
+never blocks); `HybridIntentParser` threads candidates through; `SessionEngine`/
+`PersistedState` carry `sessionLog`; CLI `export-log` + the debug export + `replay.py`.
+Pure-core tests pin "a fresh 'code …' suggests VSCode, not Xcode." **Deferred:** Rung 2
+(recency-weighted retrieval), Rung 5 (`NLEmbedding` encoder) — both gated on the replay
+log proving them. **This ADR inverts AI-SHAPING §4**, which is rewritten around the two-
+clock model; `personalization-spike` memory and AI-SHAPING are updated to point here.
+
+## ADR-0019 — The block list is a standing always-on wall; intentful is a menu-bar/notch resident (⌘Q hides, doesn't quit) _(2026-06-30, accepted; amends ADR-0017's "for the whole session"; relates ADR-0003 dev guard, ADR-0007 ambient island)_
+
+**Context.** Two gaps surfaced from dogfooding. (1) The **block list** (`kryptonite`) only
+bit *inside a session*: `decide()` short-circuited to `.open` whenever `phase !=
+.focusing/.expired`, so with no intent set — or in companion mode — your hand-curated "never
+here" list did nothing. That's backwards: the block list is the one rule you've decided holds
+*regardless* of what you're doing. (2) The ambient island + menu-bar anchor (the product's
+always-on presence, ADR-0007) shared the window app's process, so **⌘Q killed them** along with
+the window — the resident part of a resident app died when you closed the incidental part.
+
+**Decision.**
+1. **The block list is a STANDING wall, not a session-scoped one.** `decide()` checks
+   `kryptonite` **before** the phase guard, so a block-list target resolves to `.block` even
+   idle / in companion mode; everything else still flows freely with no session (the gray
+   one-breath stays session-scoped — it's friction for *this* intent's off-lane, which only
+   exists mid-session). `operatingMode` was never an enforcement gate (companion ≠ "off"), so
+   "even in companion mode" falls out for free.
+2. **intentful is a menu-bar/notch resident.** `AppDelegate.applicationShouldTerminate`
+   cancels ⌘Q (and `applicationShouldTerminateAfterLastWindowClosed → false`): closing the
+   window orders it out and drops to `.accessory` (no Dock icon), and the single process keeps
+   the `MenuBarExtra`, the morphing island, the activation watcher, **and the now-always-on
+   block list** running. The real exit is **"quit intentful"** in the menu bar (`requestQuit()`
+   sets a flag → `.terminateNow`). The window is a single `Window(id:)` scene so the menu/island
+   can summon it back (`openWindow` / `makeKeyAndOrderFront`, with an `.intentfulReveal` fallback
+   for the closed-window case).
+
+**Why.**
+- *Always-on wall.* A focus tool whose hard "no" evaporates the moment you're between sessions
+  isn't a floor, it's a suggestion. The wall is self-authored curation (ADR-0017) — making it
+  standing matches the user's mental model ("I told it never, so it means never") and is the
+  precondition for intentful being trustworthy enough to lean on. It stays escapable by
+  ⌃⌥⌘-Esc (the documented panic), never the 🎟️ break.
+- *Resident lifecycle.* For a menu-bar/notch app the window is incidental and the ambient
+  presence is the product. Tying the latter's lifetime to ⌘Q on the former is the bug. The
+  standard menu-bar-app pattern (intercept terminate, explicit quit) makes the presence durable
+  across ⌘Q and window-close.
+- *Kept dev-guarded (ADR-0003 still holds).* The always-on wall rides the **dev guard**: only
+  *armed* block-list targets actually hide/quit; the rest shadow-log ("would block"). The guard
+  bounds the disruptive actuator's blast radius while it's built, and an *idle* wall that hides
+  apps host-wide is exactly the radius to keep bounded for now. The always-on path is real and
+  observable (idle wall hits show in the shadow log); it bites once you arm an item or disarm
+  the guard. (Chosen deliberately over "block list bypasses the guard.")
+
+**Explicitly deferred — the watchdog daemon.** A separate always-running agent (its own target,
+cross-process state + IPC, a `LaunchAgent` with `KeepAlive`) would make the wall survive
+**force-quit and crashes**, not just ⌘Q. We chose the in-process intercept now because (a) it
+fully meets the stated need (⌘Q stops killing the notch/menu bar), (b) it's ~1 file, reversible,
+and doesn't destabilize the pure spine, and (c) a force-quit-resistant auto-relaunching enforcer
+pulls against the *bounded/dev-guarded* stance above and brushes the dangerous-tier/watchdog work
+that's currently **paused** (ADR-0003 / CLAUDE.md). The intercept is not throwaway: a future
+daemon reuses the same `SessionViewModel.shared` hub and lifecycle semantics. Revisit when
+force-quit resilience is actually wanted.
+
+**Consequences / status (SHIPPED 2026-06-30).** `SessionEngine.decide` lifts the `kryptonite`
+check above the phase guard; `SessionViewModel.frictionCheck` drops its blanket phase guard so
+`.block` is honored idle (the `.wait` gray path keeps its own session guard), still dev-guarded.
+`IntentfulApp` gains the terminate-intercept + a `Window(id:)` scene; `MenuPanel` swaps `onOpen`
+for an internal `reveal()` + a "quit intentful" action; new `IntentfulWindow.main`,
+`Notification.Name.intentfulReveal`, and `RevealReceiver` (menu-bar-mounted) carry the reveal.
+The island back-hero shows "← okay" for an idle wall hit (no session intent to go "back to").
+Pure-core test pins "the block list bites with no active session." **Not changed:** the 🎟️ break
+still frees only the gray zone (never the wall); panic (⌃⌥⌘-Esc) still drops enforcement for now.
+

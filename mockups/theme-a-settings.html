@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>intentful — settings (paper)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --paper:#f2efe6; --card:#fbf9f3; --ink:#211e1a; --ink2:#524d44; --muted:#8a8479; --faint:#b8b2a6;
+    --line:rgba(33,30,26,.10); --line2:rgba(33,30,26,.16);
+    --accent:#2f5d8a; --accent-soft:#2f5d8a14; --on-accent:#fbf9f3; --tile:#ece7da;
+    --ui:"Hanken Grotesk",-apple-system,system-ui,sans-serif;
+    --mono:ui-monospace,"SF Mono",Menlo,monospace;
+    --ease:cubic-bezier(.4,0,.2,1); --t:160ms;
+  }
+  html,body{height:100%}
+  body{font-family:var(--ui);background:var(--paper);color:var(--ink);-webkit-font-smoothing:antialiased;
+    display:flex;flex-direction:column;min-height:100vh}
+  svg{display:block}
+
+  /* ───────── full-width chrome · back lives in the window's top-left corner ───────── */
+  .top{display:flex;align-items:center;gap:16px;padding:16px 24px;border-bottom:1px solid var(--line);
+    position:sticky;top:0;background:var(--paper);z-index:20}
+  .back{display:inline-flex;align-items:center;gap:7px;background:none;border:none;cursor:pointer;
+    font-family:var(--ui);font-size:14px;font-weight:600;color:var(--ink2);padding:6px 4px;border-radius:8px;
+    transition:color var(--t) var(--ease)}
+  .back:hover{color:var(--ink)}
+  .back svg{width:17px;height:17px}
+  .top .title{font-size:14px;font-weight:600;color:var(--muted);letter-spacing:-.01em}
+  .top .spacer{flex:1}
+  .logo{width:15px;height:15px;border-radius:50%;background:var(--accent);opacity:.85}
+
+  /* ───────── content: full-width window, readable measure ───────── */
+  .wrap{width:100%;max-width:860px;margin:0 auto;padding:8px 28px 96px}
+
+  /* ───────── section: eyebrow + control, hairline between · editorial, not a form ───────── */
+  .sec{padding:30px 0;border-top:1px solid var(--line)}
+  .sec:first-child{border-top:none}
+  .eyebrow{font-family:var(--mono);font-size:11px;font-weight:600;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--muted);margin-bottom:16px;display:flex;align-items:baseline;gap:10px}
+  .soon{font-family:var(--mono);font-size:9.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;
+    color:var(--accent);border:1px solid var(--accent);border-radius:5px;padding:1px 5px}
+
+  /* mode — two choice cards */
+  .cards{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .choice{text-align:left;background:var(--tile);border:1px solid var(--line2);border-radius:14px;padding:16px 17px;
+    cursor:pointer;transition:border-color var(--t) var(--ease),background var(--t) var(--ease);
+    display:flex;flex-direction:column;gap:6px}
+  .choice:hover{border-color:var(--ink2)}
+  .choice.on{background:var(--accent-soft);border-color:var(--accent)}
+  .choice .ch-h{display:flex;align-items:center;gap:9px}
+  .choice .ch-ic{width:30px;height:30px;border-radius:9px;background:var(--card);border:1px solid var(--line2);
+    display:grid;place-items:center;color:var(--ink2);flex:none}
+  .choice.on .ch-ic{color:var(--accent);border-color:var(--accent)}
+  .choice .ch-ic svg{width:17px;height:17px}
+  .choice .ch-t{font-size:15px;font-weight:700;color:var(--ink)}
+  .choice .ch-d{font-size:12.5px;font-weight:500;color:var(--ink2);line-height:1.45}
+
+  /* one merged section: each zone explains itself AND shows the apps in it.
+     the two curated zones carry a grid; "one breath" has none — it's everything else. */
+  .zoneblock{padding:20px 0;border-top:1px solid var(--line)}
+  .zoneblock:first-child{border-top:none;padding-top:2px}
+  .zoneblock.cue{margin-top:4px}
+  .zhead{display:flex;align-items:flex-start;gap:12px;margin-bottom:15px}
+  .zhead.bare{margin-bottom:0}
+  .z-ic{width:30px;height:30px;border-radius:9px;background:var(--tile);border:1px solid var(--line2);
+    display:grid;place-items:center;color:var(--ink2);flex:none}
+  .z-ic svg{width:16px;height:16px}
+  .z-txt{padding-top:4px;line-height:1.5}
+  .z-name{font-size:13.5px;font-weight:700;color:var(--ink)}
+  .z-desc{font-size:12.5px;font-weight:500;color:var(--ink2);margin-left:9px}
+
+  /* the grid — iOS home / macOS Applications: squircle icon, name below, cross on hover */
+  /* fixed cells, centered icon+label · negative margin pulls the first icon's
+     left edge flush with the page margin (54px icon centered in a 76px cell = 11px inset) */
+  .appgrid{display:grid;grid-template-columns:repeat(auto-fill,76px);justify-content:start;gap:22px 14px;margin-left:-11px}
+  .cell{position:relative;display:flex;flex-direction:column;align-items:center;gap:8px}
+  .icon{width:54px;height:54px;border-radius:14px;display:grid;place-items:center;color:#fff;
+    box-shadow:0 2px 6px rgba(33,30,26,.14),inset 0 0 0 .5px rgba(255,255,255,.16)}
+  .icon svg{width:27px;height:27px}
+  .nm{font-size:11.5px;font-weight:500;color:var(--ink2);text-align:center;max-width:74px;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:-.01em}
+  .x{position:absolute;top:-6px;left:50%;margin-left:5px;width:19px;height:19px;border-radius:50%;
+    background:var(--ink2);color:var(--card);border:1.5px solid var(--paper);cursor:pointer;
+    display:none;place-items:center}
+  .x svg{width:9px;height:9px}
+  .cell:hover .x{display:grid}
+  /* the add tile — dashed squircle, same footprint as a real cell */
+  .add .icon{background:none;border:1.5px dashed var(--line2);color:var(--muted);box-shadow:none}
+  .add{cursor:pointer}
+  .add:hover .icon{border-color:var(--accent);color:var(--accent)}
+  .add:hover .nm{color:var(--accent)}
+
+  /* footer — quiet, factual, one line */
+  .foot{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding-top:30px;border-top:1px solid var(--line);
+    margin-top:8px}
+  .foot .priv{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:500;color:var(--ink2)}
+  .foot .priv svg{width:14px;height:14px;color:var(--muted)}
+  .foot .timing{font-family:var(--mono);font-size:11px;color:var(--faint)}
+  .foot .spacer{flex:1}
+  .ghost{font-family:var(--ui);font-size:12px;font-weight:600;color:var(--muted);background:none;
+    border:1px solid var(--line2);border-radius:8px;padding:6px 12px;cursor:pointer;transition:border-color var(--t),color var(--t)}
+  .ghost:hover{border-color:var(--ink2);color:var(--ink)}
+</style>
+</head>
+<body>
+  <header class="top">
+    <button class="back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>back</button>
+    <span class="title">settings</span>
+    <span class="spacer"></span>
+    <span class="logo"></span>
+  </header>
+
+  <div class="wrap">
+
+    <!-- ───── mode ───── -->
+    <section class="sec">
+      <div class="eyebrow">mode</div>
+      <div class="cards" id="modeCards">
+        <button class="choice on" data-mode>
+          <div class="ch-h"><span class="ch-ic" data-ic="companion"></span><span class="ch-t">companion</span></div>
+          <span class="ch-d">runs alongside your mac. you stay in charge.</span>
+        </button>
+        <button class="choice" data-mode>
+          <div class="ch-h"><span class="ch-ic" data-ic="gate"></span><span class="ch-t">gate</span><span class="soon">soon</span></div>
+          <span class="ch-d">the doorway — name an intent before anything opens.</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- ───── the two lists you curate: always open (allow) + block list.
+         everything else is implicit (allow ∪ session − block → one 8s breath) — not a setting. -->
+    <section class="sec">
+      <div class="eyebrow">your lists</div>
+      <div id="zones"></div>
+    </section>
+
+    <!-- ───── footer ───── -->
+    <div class="foot">
+      <span class="priv"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>100% on-device</span>
+      <span class="timing">session 45m · break 15m</span>
+      <span class="spacer"></span>
+      <button class="ghost">export</button>
+      <button class="ghost">reset</button>
+    </div>
+  </div>
+
+<script>
+  // ───── no-emoji line-glyph set (carried from theme-a-home) ─────
+  const G = {
+    companion:'<path d="M16 11a4 4 0 1 0-4-4M8 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21a6 6 0 0 1 12 0M14 15a6 6 0 0 1 8 6"/>',
+    gate:'<path d="M3 21V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v15M3 21h18M13 21V9a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v12M9 12h.01"/>',
+    folder:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+    music:'<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+    gear:'<circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L16 2H8l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 3 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L8 22h8l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/>',
+    image:'<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.8"/><path d="m21 15-5-5L5 21"/>',
+    chat:'<path d="M21 11.5a8.4 8.4 0 0 1-9 8 9.5 9.5 0 0 1-4-1L3 20l1.5-4a8.4 8.4 0 0 1-1-4 8.5 8.5 0 0 1 17 .5z"/>',
+    envelope:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+    globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.5 2.5 15.5 0 18M12 3c-2.5 2.5-2.5 15.5 0 18"/>',
+    plus:'<path d="M12 5v14M5 12h14"/>',
+    close:'<path d="M18 6 6 18M6 6l12 12"/>',
+    // zone glyphs: open padlock · clock (the 8s breath) · minus-circle (wall) · tuck-away (cue-clear)
+    unlock:'<rect x="4.5" y="11" width="15" height="9" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 7.6-1.7"/>',
+    clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7.5V12l3 2"/>',
+    minus:'<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
+    tuck:'<path d="M12 3v9M8.5 8.5 12 12l3.5-3.5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>'
+  };
+  const svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+
+  // mode-card icons
+  document.querySelectorAll('[data-ic]').forEach(el=>el.innerHTML=svg(G[el.dataset.ic]));
+
+  // ───── the three zones (ADR-0017), merged with the lists you curate. always-open +
+  //       set-aside are the two curated access lists (each carries a grid); "one breath" is
+  //       behavior, not a list (no grid); "hidden while you focus" is the orthogonal cue-clear.
+  //       apps carry a real-looking squircle (brand colour + glyph); sites a tinted globe. ─────
+  const ZONES = [
+    {key:'open', ic:'unlock', name:'always allowed',
+     items:[
+       {n:'Finder',g:'folder',c:'#1b9df0'},
+       {n:'Wispr Flow',g:'mic',c:'#6a5cff'},
+       {n:'Spotify',g:'music',c:'#1db954'},
+       {n:'System Settings',g:'gear',c:'#8a8a8f'},
+       {n:'Preview',g:'image',c:'#5ac8fa',dk:true},
+       {n:'Messages',g:'chat',c:'#34c759'},
+     ]},
+    {key:'block', ic:'minus', name:'block list',
+     items:[
+       {n:'x.com',g:'globe',c:'#16181d',site:true},
+       {n:'youtube.com',g:'globe',c:'#ff0000',site:true},
+       {n:'reddit.com',g:'globe',c:'#ff4500',site:true},
+       {n:'instagram.com',g:'globe',c:'#d6266b',site:true},
+     ]},
+  ];
+  const zonesEl=document.getElementById('zones');
+
+  function cell(it){
+    const dark = it.dk ? 'style="color:#1c1a17"' : '';
+    return `<div class="cell">
+      <div class="icon" style="background:${it.c}"><span ${dark}>${svg(G[it.g])}</span></div>
+      <span class="nm">${it.n}</span>
+      <button class="x" title="remove">${svg(G.close)}</button>
+    </div>`;
+  }
+  function renderZones(){
+    zonesEl.innerHTML = ZONES.map(Z=>`
+      <div class="zoneblock ${Z.cue?'cue':''}">
+        <div class="zhead ${Z.bare?'bare':''}">
+          <span class="z-ic">${svg(G[Z.ic])}</span>
+          <span class="z-txt"><span class="z-name">${Z.name}</span>${Z.desc?`<span class="z-desc">${Z.desc}</span>`:``}</span>
+        </div>
+        ${Z.items ? `<div class="appgrid" data-grid="${Z.key}">
+            ${Z.items.map(cell).join('')}
+            <div class="cell add"><div class="icon">${svg(G.plus)}</div><span class="nm">add</span></div>
+          </div>` : ``}
+      </div>`).join('');
+    // wire each curated grid independently
+    ZONES.filter(Z=>Z.items).forEach(Z=>{
+      const grid=zonesEl.querySelector(`[data-grid="${Z.key}"]`);
+      grid.querySelectorAll('.cell:not(.add)').forEach((c,i)=>{
+        c.querySelector('.x').onclick=()=>{ Z.items.splice(i,1); renderZones(); };
+      });
+      // add → drop one demo item so the gesture reads (real app: opens the app/site picker)
+      grid.querySelector('.add').onclick=()=>{
+        const pool = Z.key==='block'
+          ? [{n:'news.ycombinator.com',g:'globe',c:'#ff6600',site:true},{n:'tiktok.com',g:'globe',c:'#16181d',site:true}]
+          : [{n:'Notes',g:'image',c:'#f6c945',dk:true},{n:'Calendar',g:'image',c:'#ff3b30'}];
+        Z.items.push(pool[Z.items.length % pool.length]); renderZones();
+      };
+    });
+  }
+  renderZones();
+
+  // ───── mode cards (single-select) ─────
+  document.querySelectorAll('#modeCards .choice').forEach(c=>c.onclick=()=>{
+    document.querySelectorAll('#modeCards .choice').forEach(x=>x.classList.remove('on')); c.classList.add('on');
+  });
+</script>
+</body>
+</html>

@@ -64,6 +64,7 @@ func effectiveLane() -> [String: Any] {
     return [
         "focusing": focusing && fresh,   // TTL self-expiry — fail-OPEN (unblock) when stale
         "block": raw["block"] ?? [],
+        "walls": raw["walls"] ?? [],     // ADR-0017 zone: which blocked hosts are the wall vs the gray one-breath
         "authAllow": raw["authAllow"] ?? [],
         "intent": raw["intent"] ?? "",
     ]

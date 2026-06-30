@@ -11,7 +11,7 @@ public struct ShapingView: View {
     public var body: some View {
         ScrollView { ShapingContent(vm: vm) }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.bg)
+            .background(Theme.paper)
     }
 }
 
@@ -50,7 +50,7 @@ public struct ShapingContent: View {
                     .font(Theme.rounded(13.5, .semibold)).foregroundStyle(Theme.muted)
                     .padding(.horizontal, 13).padding(.vertical, 8)
             }
-            .buttonStyle(.plain).handCursor()
+            .buttonStyle(.plain).handCursor().backShortcut("Change intent")
             Spacer()
             Button { vm.showingSettings = true } label: {
                 Text("settings ⚙").font(Theme.rounded(13.5, .semibold)).foregroundStyle(Theme.muted)

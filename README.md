@@ -6,7 +6,7 @@ space** — the tools you need open freely, everything else waits a beat. Focus
 without the prison vibe. Primary user: ADHD / executive-function support.
 
 **Status: early prototype.**
-- `mockups/` — clickable HTML design prototype (the "feel"; open `mockups/index.html`).
+- `mockups/` — clickable HTML design prototype (the "feel"; browse them all via `mockups/gallery.html`).
 - `Sources/IntentfulCore` — the headless brain (pure logic, fully tested).
 - `Sources/intentful-cli` — a CLI driver so the brain runs + is inspectable today.
 - The SwiftUI app, on-device LLM, and screen-gate come next.

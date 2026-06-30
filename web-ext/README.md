@@ -9,8 +9,10 @@ rationale: [`../PHASE-E.md`](../PHASE-E.md); decisions: `../DECISIONS.md`
 ## What it does
 
 - Redirects off-lane **top-frame** navigations to **`x.com` / `instagram.com` /
-  `facebook.com`** to a warm `blocked.html` ("not this session"). _youtube deferred —
-  its Google-SSO redirect hop would break the dev's own login (ADR-0003)._
+  `facebook.com`** to a warm `blocked.html`, rendered per **ADR-0017 zone**: a host on the
+  **block list** (`lane.walls`) is the **wall** ("you asked to keep this shut", escape only);
+  everything else is the gray **one-breath** (an 8s breathing "open anyway", then it opens).
+  _youtube deferred — its Google-SSO redirect hop would break the dev's own login (ADR-0003)._
 - **Passes the plumbing:** `accounts.*` / `login.*` / `oauth*` / `sso.*` hosts are
   always allowed (higher-priority `allow` rule), so blocking a brand never breaks its
   sign-in — "gate consumption, pass plumbing" (PHASE-E.md §5).
@@ -73,15 +75,37 @@ Override the TTL with `INTENTFUL_TTL`. Verified: blocked → stale-auto-unblock 
 - **Host path precision** — the page shows the registrable host; path-aware "block `/watch`,
   not `/signin`" (and PSL-correct matching) comes with deeper engine wiring.
 
-## Block page (`blocked.html`) — science-grounded
+## Block page (`blocked.html`) — science-grounded, ADR-0017 zones
 
-Designed off `SCIENCE.md` / `science/03` (one-sec PNAS study) + `science/09`: **the off-ramp
-is the hero** (the escape did the most work), **re-anchored to the active intent** ("← back to
-*&lt;intent&gt;*", carried via the redirect's `&intent=`), copy stays **minimal** (persuasive
-"reflect" text didn't help), the **breathing orb is the evidence-based pause**, and a **quiet
-"open anyway"** keeps it escapable (neutralises reactance). Deliberately **no prominent "stop
-session"** — ending a focus session is a deliberate act in the app, not an impulse button on a
-distraction page.
+Paper + command-field language (ADR-0013 — flat paper, steel-blue accent, hairlines; the legacy
+pine/coral orb is retired). Two modes, driven by the redirect's `&mode=` (set from `lane.walls`):
+
+- **`mode=breath`** (gray one-breath) — the **intent is the anchor** (big "focusing on …"), the
+  escape is the **hero** ("← back to *&lt;intent&gt;*", carried via `&intent=`), the reflective
+  "is this part of it?" is a **quiet subtitle**, and **"open anyway" breathes-disabled for ~8s**
+  then enables (the *one-sec* time-delay made visible; honours `prefers-reduced-motion`). The
+  escape valve routes through the worker's `allowOnce`. Science: `SCIENCE.md` / `science/03`
+  (the escape + delay did the work; persuasive "reflect" text didn't).
+- **`mode=wall`** (block list) — warm, self-authored **"you asked to keep this shut"** and the
+  back hero **only**; **no "open anyway"** (the web wall escapes by ending the session, never an
+  impulse button on a distraction page). Never a punitive red "BLOCKED".
+
+`&secs=` overrides the breath length (default 8). Missing `&mode=` falls back to `breath`
+(loss-resistant — an older lane without `walls` still renders sensibly).
+
+## Safari (later — wrapper deferred, shared layer ready)
+
+The `web-ext/` JS/HTML/manifest is the shared layer and is **Safari-compatible as-is**
+(declarativeNetRequest + `blocked.html` + MV3). What differs is **transport**: Safari has no
+Chrome-style `connectNative` host manifest — native messaging goes through the **containing
+app's `SafariWebExtensionHandler`** (`browser.runtime.sendNativeMessage`), so the live-lane
+bridge is per-browser. Runbook when we pick it up:
+
+1. `xcrun safari-web-extension-converter web-ext/` → generates an Xcode app wrapping this folder.
+2. Sign with your team; in Safari enable **Develop → Allow Unsigned Extensions** (dev) and turn
+   the extension on in Settings → Extensions.
+3. Port the lane push: the bridge's job moves into the `SafariWebExtensionHandler` (read
+   `lane.json`, push to the extension) — `background.js`/`blocked.html` stay shared, unchanged.
 
 ## Files
 

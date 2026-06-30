@@ -9,12 +9,14 @@ public enum Confidence: String, Codable, Sendable, Equatable { case high, medium
 
 /// Which layer of the resolver placed the lane — strongest (most specific) wins.
 /// Ranked: a remembered *exact* intent beats a *neighbour* intent beats a learned
-/// *kind* beats the static base table. (AI-SHAPING §1.)
+/// *kind* beats the cold-start usage prior beats the static base table. (AI-SHAPING
+/// §1; the usage prior is Rung 1 — see `UsagePrior`.)
 public enum LaneSource: String, Codable, Sendable, Equatable {
     case perIntentExact   // you've shaped THIS exact intent before
     case perIntentFuzzy   // you've shaped a near-identical intent before
     case perKindLearned   // you've corrected this KIND of intent before
-    case kindBase         // the static kind→lane table only
+    case coldStartUsage   // first sighting: apps from your behaviour (use-count ensemble)
+    case kindBase         // the static kind→lane table only (no behavioural signal to lean on)
 }
 
 /// A built lane plus *why* — so the UI can be honest and edits know what they
@@ -114,8 +116,16 @@ public enum LearnedLookup {
     /// Apply learned corrections to a base plan and report how the lane was shaped.
     /// Order: per-kind first (weak), then per-intent on top (strong) so the more
     /// specific memory has the final say on any conflicting target.
+    ///
+    /// `usageCandidates` (Rung 1) are the user's installed apps with their behavioural
+    /// signals, passed in as plain data (AI-SHAPING §1 — the resolver never reads the
+    /// system). On a genuine cold start (no per-intent and no per-kind memory) they
+    /// replace the base table's famous-app guess with what the user actually uses. The
+    /// learned layers always win, so a single correction permanently overrides the prior.
     public static func resolve(base: Plan, kind: IntentKind, summary: String,
-                               learned: [LearnedMapping]) -> (plan: Plan, confidence: Confidence, source: LaneSource)
+                               learned: [LearnedMapping],
+                               usageCandidates: [UsageCandidate] = [])
+        -> (plan: Plan, confidence: Confidence, source: LaneSource)
     {
         var plan = base
         var source: LaneSource = .kindBase
@@ -129,16 +139,36 @@ public enum LearnedLookup {
             source = exact ? .perIntentExact : .perIntentFuzzy
         }
 
+        // Cold start only — nothing learned applied. Swap the base table's famous apps
+        // for the behavioural pick (the spike showed the famous list *hurts*: cold 3.43).
+        if source == .kindBase {
+            let coldApps = UsagePrior.coldStartApps(summary: summary, kind: kind, candidates: usageCandidates)
+            if !coldApps.isEmpty {
+                plan = replacingApps(plan, with: coldApps)
+                source = .coldStartUsage
+            }
+        }
+
         return (plan, confidence(for: source, kind: kind), source)
     }
 
+    /// Swap the *apps* in a plan's open lane for the cold-start picks, keeping its
+    /// sites and waits (the social pack) intact. The picks already carry real bundle
+    /// ids; `finalize()` still unions the safelist and strips kryptonite downstream.
+    static func replacingApps(_ plan: Plan, with apps: [Target]) -> Plan {
+        let sites = plan.openFreely.filter { $0.type != .app }
+        return Plan(openFreely: apps + sites, waits: plan.waits, blocked: plan.blocked)
+    }
+
     /// Map the strongest contributing source → how confident we present it. Real
-    /// memory (exact intent or a corrected kind) → high; a fuzzy neighbour or a
-    /// known-kind base → medium; only the base for an *unknown* kind → low.
+    /// memory (exact intent or a corrected kind) → high; a fuzzy neighbour, a
+    /// grounded cold-start guess, or a known-kind base → medium; only the base for an
+    /// *unknown* kind → low. The cold-start usage prior is a *guess* (better than
+    /// famous, but still our first try), so it's honestly medium, not high.
     static func confidence(for source: LaneSource, kind: IntentKind) -> Confidence {
         switch source {
         case .perIntentExact, .perKindLearned: return .high
-        case .perIntentFuzzy:                  return .medium
+        case .perIntentFuzzy, .coldStartUsage: return .medium
         case .kindBase:                        return kind == .unknown ? .low : .medium
         }
     }

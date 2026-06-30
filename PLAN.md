@@ -28,7 +28,7 @@ Legend: ✅ done & verified · 🔜 next (safe-tier, on host) · 🔒 dangerous-
 - ✅ `HybridIntentParser` — on-device LLM for kind+minutes, rules own the lane, full fallback (**verified end-to-end, ~0.3–0.8s**)
 
 **The flow (SwiftUI)**
-- ✅ **Screen A — home shelf** — "what are you here to do?" → *shape it →*. Now a cultivated **shelf of `Favourite`s** ("your day"): big pickable glyph + caption-less member app icons + **banked-credit time** ("6 min today", never a target — ADR-0009); **tap = one-tap start** into its lane (skips shaping), `⋯` edits. Recents ("pick up where you left off") in the same row language, minus pinned favourites. Labelled bottom settings bar (no tiny gear). Snapshot `1d-home`. Mocks → `mockups/home.html`. Inline AI-shaped float still TODO (`AI-SHAPING.md`).
+- ✅ **Home — the command field** (ADR-0016, supersedes ADR-0009's shelf) — "what are you here to do?" is now a single centered **command field**: you type, the session **assembles itself under it** (duration chip · real app-icon tiles · site globe-chips · ＋), and **↵ starts**. **Clickable duration popover** (5·15·30·custom, ⌘D), **omni-add** (unified app+site type-ahead, ⌘K — the only add path from Home), **history autocomplete** (recall, not a shelf — restores the exact learned lane; ⌘R / ↓), plain corners (debug · 🎟️ · faint `⌘ shortcuts`), full **keyboard layer** (menu-bar `Commands` + hold-⌘ reveal + ⌘/ cheat-sheet, ADR-0014). Favourites/history demoted to **recall + learning** (the `Favourite` model + VM methods stay; the browsable shelf is retired). `Home.swift`; snapshots `1-gate`/`1b-gate-typed`/`1d-home`. Mockup → `mockups/theme-a-home.html`. _Open: a "save as favourite" creation entry (deferred with the shelf)._
 - ✅ **Screen B — shaping** — duration rail (+ custom), the **iOS-style app-icon grid** with real macOS icons, pre-pick + **top/running apps default + instant search**, site chips + add, auto-close checkbox, *start intentful session →*. Horizontal slide A↔B.
 - ✅ **Focus** — progress ring, done / take-15 / taper, "open right now" allowed-list (add/remove mid-session)
 - ✅ **YOU DID IT** (growth, not streaks) · **take 15** (no-shame break) · **friction interstitial** (standard + kryptonite, warm copy)
@@ -41,11 +41,12 @@ Legend: ✅ done & verified · 🔜 next (safe-tier, on host) · 🔒 dangerous-
 - ✅ **Auto-close = hide** — reversible, no data loss, default-off, excludes Finder/safelist/lane/itself
 - ✅ **Detour tracking** — "waited it out" past friction counts a detour (Done screen is honest now)
 - ✅ **Standing rules — created, not just shown** — `addToStanding`/`promoteClearApp`; Settings `StandingAddSheet` (tier-scoped add-picker, replaces the `＋ add 🚧` stub); **born-in-flow** capture on the clear-space `⋯` (all three tiers) and the island/friction pull (rabbit-hole). Rabbit-holes (`kryptonite`) render as a **strong warm pause**, not a wall (ADR-0008). **⏸ suspend is now enforced** — `suspendStanding()` auto-hides suspend-listed apps at session start + they're skipped on the clear screen. **28 tests green.** 🔜 per-rule hard-wall opt-in escalation.
+- ✅ **Block list is always-on + intentful is a menu-bar/notch resident (ADR-0019, 2026-06-30)** — `kryptonite` is a **STANDING wall**: `decide()` checks it *before* the phase guard, so it bites even **idle / in companion mode** (everything else still flows freely with no session). Still **dev-guarded** — *armed* block-list items actually hide/quit, the rest shadow-log ("would block"). And **⌘Q now HIDES the window** (drops to `.accessory`), it does **not** quit — the menu bar + notch + always-on wall keep running; the real exit is **"quit intentful"** in the menu bar. Single `Window(id:)` scene + `reveal()` / `RevealReceiver`. Force-quit-resistant **watchdog daemon explicitly deferred**. **71 core tests green.**
 
 **Plumbing**
 - ✅ Tooling: `intentful-cli`, on-device-LLM probe, snapshot renderer (PNG)
 - ✅ Copy: retired "holding the space" → "start intentful session" / "focusing on"
-- ✅ Mockups (`mockups/index.html`, `mockups/shaping.html`, `mockups/standing-rules.html`), README
+- ✅ Mockups (browse via `mockups/gallery.html`; legacy index/shaping/standing-rules mocks retired, theme-a equivalents TODO), README
 
 ---
 

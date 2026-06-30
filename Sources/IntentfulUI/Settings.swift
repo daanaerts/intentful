@@ -10,7 +10,7 @@ public struct SettingsView: View {
     public var body: some View {
         ScrollView { SettingsContent(vm: vm) }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.bg)
+            .background(Theme.paper)
     }
 }
 
@@ -21,170 +21,133 @@ public struct SettingsContent: View {
     @State private var addingTier: StandingTier?
     public init(vm: SessionViewModel) { self.vm = vm }
 
+    // The settings page IS the mockup (mockups/theme-a-settings.html, the UI source of
+    // truth): two editorial sections — mode + the two lists you curate (always allowed /
+    // block list), each an app-icon grid. The grey "one breath" zone is NOT surfaced
+    // (it's behavior, not a setting — ADR-0017 / ADR-0011); timing lives in the footer.
     public var body: some View {
-        VStack(spacing: 18) {
+        VStack(alignment: .leading, spacing: 0) {
             topbar
-            controlCard          // the big one (→ onboarding later)
-            intensityCard
-            standingCard
-            whenYouStartCard
-            timingCard
-            rememberCard
-            onDevice
+            VStack(alignment: .leading, spacing: 0) {
+                modeSection
+                hairline
+                listsSection
+                hairline
+                memorySection
+                footer
+            }
+            .padding(.horizontal, Theme.Space.xl)
+            .padding(.bottom, 60)
         }
-        .frame(maxWidth: 600)
+        .frame(maxWidth: 760)
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, Theme.Space.xl)
-        .padding(.vertical, 24)
         .sheet(item: $addingTier) { tier in
             StandingAddSheet(vm: vm, tier: tier) { addingTier = nil }
         }
     }
 
+    private var hairline: some View { Rectangle().fill(Theme.line).frame(height: 1) }
+
     private var topbar: some View {
-        HStack {
+        HStack(spacing: 14) {
             Button { vm.showingSettings = false } label: {
-                Text("← back").font(Theme.rounded(13.5, .semibold)).foregroundStyle(Theme.muted)
-                    .padding(.horizontal, 13).padding(.vertical, 8)
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
+                    Text("back").font(Theme.rounded(14, .semibold))
+                }
+                .foregroundStyle(Theme.ink2).padding(.vertical, 6).padding(.horizontal, 4)
             }
-            .buttonStyle(.plain).handCursor()
+            .buttonStyle(.plain).handCursor().backShortcut("Back")
+            Text("settings").font(Theme.rounded(14, .semibold)).foregroundStyle(Theme.muted)
             Spacer()
-            Text("settings").font(Theme.rounded(21, .bold)).foregroundStyle(Theme.ink)
-            Spacer()
-            Color.clear.frame(width: 64, height: 1)
+            Circle().fill(Theme.accent).opacity(0.85).frame(width: 15, height: 15)
         }
+        .padding(.horizontal, 24).padding(.vertical, 16)
+        .overlay(alignment: .bottom) { hairline }
+        .padding(.bottom, 8)
     }
 
-    // MARK: how much control (the hero)
+    // MARK: mode
 
-    private var controlCard: some View {
-        card {
-            cardTitle("how much control do you want?")
-            cardDesc("the big one. how present should intentful be? change it anytime.")
-            HStack(spacing: 12) {
-                choiceCard(emoji: "🤝", title: "companion", tag: "recommended to start",
-                           desc: "runs alongside your mac and nudges you when you drift. you stay in charge.",
-                           selected: vm.operatingMode == .companion) { vm.operatingMode = .companion }
-                choiceCard(emoji: "🚪", title: "gate 🚧", tag: "coming soon",
-                           desc: "the doorway to your mac — set an intent on startup before anything opens. (not enforced yet.)",
-                           selected: vm.operatingMode == .gate) { vm.operatingMode = .gate }
+    private var modeSection: some View {
+        section("mode") {
+            HStack(spacing: 14) {
+                modeCard(icon: "person.2", title: "companion", soon: false,
+                         desc: "runs alongside your mac. you stay in charge.",
+                         selected: vm.operatingMode == .companion) { vm.operatingMode = .companion }
+                modeCard(icon: "door.left.hand.open", title: "gate", soon: true,
+                         desc: "the doorway — name an intent before anything opens.",
+                         selected: vm.operatingMode == .gate) { vm.operatingMode = .gate }
             }
         }
     }
 
-    // MARK: enforcement intensity
+    // MARK: the two lists you curate (ADR-0017)
 
-    private var intensityCard: some View {
-        card {
-            cardTitle("when you veer off-path")
-            cardDesc("what happens when you reach for something outside your space.")
-            HStack(spacing: 8) {
-                optionPill("gentle 🚧", sub: "a soft nudge", selected: vm.enforcementIntensity == .gentle) { vm.enforcementIntensity = .gentle }
-                optionPill("friction", sub: "a warm timed pause", selected: vm.enforcementIntensity == .friction) { vm.enforcementIntensity = .friction }
-                optionPill("hard block 🚧", sub: "a wall until you stop", selected: vm.enforcementIntensity == .hard) { vm.enforcementIntensity = .hard }
+    private var listsSection: some View {
+        section("your lists") {
+            VStack(alignment: .leading, spacing: 0) {
+                listZone(icon: "lock.open", name: "always allowed", items: vm.safelist, tier: .allow, top: false)
+                listZone(icon: "minus.circle", name: "block list", items: vm.blocklist, tier: .block, top: true)
             }
         }
     }
 
-    // MARK: standing rules (allow / suspend / block)
-
-    private var standingCard: some View {
-        card {
-            cardTitle("your standing rules")
-            cardDesc("apply to every session, on top of whatever you shape. tap a chip to remove it.")
-            standingGroup("✅ always allow", "your essentials", vm.safelist, tier: .allow)
-            standingGroup("⏸ always suspend", "hidden while you focus (reversible)", vm.suspendList, tier: .suspend)
-            standingGroup("🐇 rabbit-holes", "the stuff that pulls you — slowed to a warm pause every session, never a wall", vm.blocklist, tier: .block)
-        }
-    }
-
-    private func standingGroup(_ title: String, _ sub: String, _ items: [Target], tier: StandingTier) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text(title).font(Theme.rounded(12, .bold)).foregroundStyle(Theme.ink)
-                Text("· " + sub).font(Theme.rounded(11)).foregroundStyle(Theme.muted)
+    private func listZone(icon: String, name: String, items: [Target], tier: StandingTier, top: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 15) {
+            HStack(alignment: .top, spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.tile)
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Theme.line2))
+                    Image(systemName: icon).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.ink2)
+                }
+                .frame(width: 30, height: 30)
+                Text(name).font(Theme.rounded(13.5, .bold)).foregroundStyle(Theme.ink).padding(.top, 5)
             }
-            FlowChips {
+            // Fixed 76pt cells packed to the leading edge (not stretched), then pulled
+            // left 11pt so the first 54pt icon (centered in its cell) sits flush with the
+            // section edge — matches the mockup's `auto-fill 76px · justify-start · -11px`.
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 76, maximum: 76), spacing: 14, alignment: .leading)],
+                      alignment: .leading, spacing: 22) {
                 ForEach(items, id: \.self) { t in
-                    Button { vm.removeFromStanding(t) } label: {
-                        HStack(spacing: 5) {
-                            // Apps always carry their real icon (never text-only — ADR-0005); sites show the globe.
-                            if t.type == .site {
-                                Text("🌐").font(Theme.rounded(11))
-                            } else {
-                                AppIcon(target: t).frame(width: 15, height: 15)
-                                    .clipShape(RoundedRectangle(cornerRadius: 4))
-                            }
-                            Text(t.name).font(Theme.rounded(12, .semibold))
-                            Text("×").font(Theme.rounded(12, .bold)).foregroundStyle(Theme.muted)
-                        }
-                        .foregroundStyle(Theme.ink)
-                        .padding(.horizontal, 11).padding(.vertical, 6).paperPill()
-                    }
-                    .buttonStyle(.plain).handCursor()
-                    .help("Remove from \(title)")
+                    SettingsListCell(target: t) { vm.removeFromStanding(t) }
                 }
-                Button { addingTier = tier } label: {
-                    Text("＋ add")
-                        .font(Theme.rounded(12, .semibold)).foregroundStyle(Theme.muted)
-                        .padding(.horizontal, 11).padding(.vertical, 6)
-                        .overlay(Capsule().strokeBorder(Theme.line2,
-                                                        style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
-                }
-                .buttonStyle(.plain).handCursor()
+                SettingsAddCell { addingTier = tier }
             }
+            .padding(.leading, -11)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 20)
+        .overlay(alignment: .top) { if top { hairline } }
     }
 
-    // MARK: when you start
+    // MARK: memory (what intentful has learned — transparency + a forget control)
 
-    private var whenYouStartCard: some View {
-        card {
-            cardTitle("when you start a session")
-            cardDesc("what to do with open apps that aren’t in your space.")
-            HStack(spacing: 8) {
-                optionPill("ask me", sub: "show the clear screen", selected: vm.clearOnStartChoice == .ask) { vm.clearOnStartChoice = .ask }
-                optionPill("suspend", sub: "hide, reversible", selected: vm.clearOnStartChoice == .suspend) { vm.clearOnStartChoice = .suspend }
-                optionPill("quit", sub: "graceful", selected: vm.clearOnStartChoice == .quit) { vm.clearOnStartChoice = .quit }
-                optionPill("nothing", sub: "leave as-is", selected: vm.clearOnStartChoice == .nothing) { vm.clearOnStartChoice = .nothing }
-            }
-        }
-    }
-
-    // MARK: timing (display-only stub for now)
-
-    private var timingCard: some View {
-        card {
-            HStack(spacing: 6) {
-                cardTitle("timing")
-                Text("🚧 not editable yet").font(Theme.rounded(11)).foregroundStyle(Theme.faint)
-            }
-            cardDesc("gentle pause 30s · rabbit-hole pause 90s · default 45m · break 15m.")
-        }
-    }
-
-    // MARK: what intentful remembers
-
-    private var rememberCard: some View {
-        card {
-            cardTitle("🧠 what intentful remembers")
-            cardDesc("the picks it’s learned per kind of intent. tap forget to clear one.")
-            if vm.learnedMappings.isEmpty {
-                Text("nothing learned yet — shape a few sessions and it’ll fill in.")
-                    .font(Theme.rounded(12)).foregroundStyle(Theme.muted)
-            } else {
-                ForEach(vm.learnedMappings, id: \.key) { m in
-                    HStack(spacing: 10) {
-                        Text(m.key).font(Theme.rounded(12.5, .bold)).foregroundStyle(Theme.ink)
-                        Text(learnedSummary(m)).font(Theme.rounded(11.5)).foregroundStyle(Theme.muted)
-                            .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                        Button("forget") { vm.forgetLearned(key: m.key) }
-                            .buttonStyle(.plain).handCursor()
-                            .font(Theme.rounded(11.5, .semibold)).foregroundStyle(Theme.muted)
+    private var memorySection: some View {
+        section("memory") {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("the picks intentful has learned, per kind of intent. yours to forget.")
+                    .font(Theme.rounded(12.5, .medium)).foregroundStyle(Theme.ink2)
+                if vm.learnedMappings.isEmpty {
+                    Text("nothing yet — shape a few sessions and it’ll fill in.")
+                        .font(Theme.rounded(12.5)).foregroundStyle(Theme.muted)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(vm.learnedMappings.enumerated()), id: \.element.key) { i, m in
+                            if i > 0 { hairline }
+                            HStack(spacing: 12) {
+                                Text(m.key).font(Theme.rounded(13, .bold)).foregroundStyle(Theme.ink)
+                                    .frame(width: 110, alignment: .leading)
+                                Text(learnedSummary(m)).font(Theme.rounded(12)).foregroundStyle(Theme.muted)
+                                    .lineLimit(1).truncationMode(.tail)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Button("forget") { vm.forgetLearned(key: m.key) }
+                                    .buttonStyle(.plain).handCursor()
+                                    .font(Theme.rounded(12, .semibold)).foregroundStyle(Theme.muted)
+                            }
+                            .padding(.vertical, 11)
+                        }
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 9)
-                    .paperCard(Theme.Radius.chip)
                 }
             }
         }
@@ -195,65 +158,144 @@ public struct SettingsContent: View {
         return parts.isEmpty ? "—" : parts.joined(separator: " · ")
     }
 
-    private var onDevice: some View {
-        HStack(spacing: 8) {
-            Text("🔒 100% on-device · nothing leaves your mac").font(Theme.rounded(12)).foregroundStyle(Theme.muted)
-            Text("· export 🚧 · reset 🚧").font(Theme.rounded(12)).foregroundStyle(Theme.faint)
+    // MARK: footer
+
+    private var footer: some View {
+        HStack(spacing: 14) {
+            HStack(spacing: 7) {
+                Image(systemName: "lock.fill").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                Text("100% on-device").font(Theme.rounded(12.5, .medium)).foregroundStyle(Theme.ink2)
+            }
+            Text("session 45m · break 15m").font(Theme.mono(11)).foregroundStyle(Theme.faint)
+            Spacer()
+            ghost("export"); ghost("reset")
         }
-        .padding(.top, 2)
+        .padding(.top, 30)
+        .overlay(alignment: .top) { hairline }
+    }
+
+    private func ghost(_ label: String) -> some View {
+        Button {} label: {
+            Text(label).font(Theme.rounded(12, .semibold)).foregroundStyle(Theme.muted)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.chip).stroke(Theme.line2))
+        }
+        .buttonStyle(.plain).handCursor()
     }
 
     // MARK: building blocks
 
-    private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12) { content() }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(20)
-            .paperCard()
-    }
-    private func cardTitle(_ s: String) -> some View {
-        Text(s).font(Theme.rounded(15, .bold)).foregroundStyle(Theme.ink)
-    }
-    private func cardDesc(_ s: String) -> some View {
-        Text(s).font(Theme.rounded(12)).foregroundStyle(Theme.muted)
+    /// An editorial section: a mono uppercase eyebrow over its content, generous vertical rhythm.
+    private func section<Content: View>(_ eyebrow: String, @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(eyebrow).font(Theme.mono(11, .semibold)).tracking(1.6)
+                .textCase(.uppercase).foregroundStyle(Theme.muted)
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 30)
     }
 
-    private func choiceCard(emoji: String, title: String, tag: String, desc: String,
-                            selected: Bool, action: @escaping () -> Void) -> some View {
+    private func modeCard(icon: String, title: String, soon: Bool, desc: String,
+                          selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("\(emoji) \(title)").font(Theme.rounded(14, .bold)).foregroundStyle(Theme.ink)
-                Text(desc).font(Theme.rounded(11.5)).foregroundStyle(Theme.muted)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 9) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.card)
+                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .stroke(selected ? Theme.accent : Theme.line2))
+                        Image(systemName: icon).font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(selected ? Theme.accent : Theme.ink2)
+                    }
+                    .frame(width: 30, height: 30)
+                    Text(title).font(Theme.rounded(15, .bold)).foregroundStyle(Theme.ink)
+                    if soon {
+                        Text("soon").font(Theme.mono(9.5, .semibold)).tracking(0.8).textCase(.uppercase)
+                            .foregroundStyle(Theme.accent)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Theme.accent))
+                    }
+                }
+                Text(desc).font(Theme.rounded(12.5, .medium)).foregroundStyle(Theme.ink2)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(tag).font(Theme.rounded(9.5, .bold)).foregroundStyle(Theme.accent)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
+            .padding(16)
             .background(selected ? AnyShapeStyle(Theme.accentSoft) : AnyShapeStyle(Theme.tile),
-                        in: RoundedRectangle(cornerRadius: Theme.Radius.card))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card)
-                .stroke(selected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.line2),
-                        lineWidth: selected ? 1.5 : 1))
+                        in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14)
+                .stroke(selected ? Theme.accent : Theme.line2, lineWidth: selected ? 1.5 : 1))
         }
         .buttonStyle(.plain).handCursor()
     }
+}
 
-    private func optionPill(_ title: String, sub: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                Text(title).font(Theme.rounded(12.5, .bold))
-                Text(sub).font(Theme.rounded(9.5, .medium)).foregroundStyle(Theme.faint)
+/// One member of a curated list — an app's real icon (ADR-0005) or a site globe-well,
+/// its name below, a remove cross on hover. The iOS-home / macOS-Applications language
+/// from the mockup.
+struct SettingsListCell: View {
+    let target: Target
+    let onRemove: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ZStack(alignment: .top) {
+                icon.frame(width: 54, height: 54)
+                if hovered {
+                    Button(action: onRemove) {
+                        Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(Theme.card).frame(width: 19, height: 19)
+                            .background(Theme.ink2, in: Circle())
+                            .overlay(Circle().stroke(Theme.paper, lineWidth: 1.5))
+                    }
+                    .buttonStyle(.plain).handCursor()
+                    .offset(x: 27, y: -6)
+                }
             }
-            .foregroundStyle(selected ? Theme.accent : Theme.ink)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 11).padding(.horizontal, 8)
-            .background(selected ? AnyShapeStyle(Theme.accentSoft) : AnyShapeStyle(Theme.tile),
-                        in: RoundedRectangle(cornerRadius: Theme.Radius.chip))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.chip)
-                .stroke(selected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(Theme.line2),
-                        lineWidth: selected ? 1.5 : 1))
+            .frame(width: 54, height: 54)
+            Text(target.name).font(Theme.rounded(11.5, .medium)).foregroundStyle(Theme.ink2)
+                .lineLimit(1).truncationMode(.tail).frame(maxWidth: 74)
+        }
+        .frame(width: 76)
+        .onHover { hovered = $0 }
+        .help("remove \(target.name)")
+    }
+
+    @ViewBuilder private var icon: some View {
+        if target.type == .site {
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.tile)
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.line2))
+                Image(systemName: "globe").font(.system(size: 24, weight: .regular)).foregroundStyle(Theme.ink2)
+            }
+        } else {
+            AppIcon(target: target).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+    }
+}
+
+/// The dashed "add" tile that closes each grid — same footprint as a real cell.
+struct SettingsAddCell: View {
+    let action: () -> Void
+    @State private var hovered = false
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(hovered ? Theme.accent : Theme.line2,
+                                  style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                    .overlay(Image(systemName: "plus").font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(hovered ? Theme.accent : Theme.muted))
+                    .frame(width: 54, height: 54)
+                Text("add").font(Theme.rounded(11.5, .medium))
+                    .foregroundStyle(hovered ? Theme.accent : Theme.muted)
+            }
+            .frame(width: 76)
         }
         .buttonStyle(.plain).handCursor()
+        .onHover { hovered = $0 }
     }
 }
 
@@ -301,7 +343,7 @@ public struct StandingAddSheet: View {
         }
         .padding(22)
         .frame(width: 480, height: 560)
-        .background(Theme.bg)
+        .background(Theme.paper)
     }
 
     private var header: some View {
@@ -389,9 +431,8 @@ public struct StandingAddSheet: View {
 
     private var copy: (title: String, desc: String) {
         switch tier {
-        case .allow:   return ("add an essential", "apps and sites that join every session — never gated.")
-        case .suspend: return ("add to always-suspend", "hidden while you focus. reversible — nothing is lost.")
-        case .block:   return ("add a rabbit-hole", "the stuff that pulls you. slowed to a warm pause every session — escapable, never a wall.")
+        case .allow:   return ("add an essential", "apps and sites that join every session — never any friction.")
+        case .block:   return ("add to your block list", "apps and sites you’ve decided don’t belong in a session — closed for the whole session.")
         }
     }
 }

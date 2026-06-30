@@ -15,6 +15,15 @@ public extension View {
             }
         }
     }
+
+    /// The standard back-navigation affordance for every screen's top-left control
+    /// (ADR-0014, keyboard-first): the **⌘←** hotkey + a tooltip that shows it. Apply
+    /// to the screen's "← back" / "← change intent" button. Only one such screen is
+    /// mounted at a time, so the shortcut never collides.
+    func backShortcut(_ label: String) -> some View {
+        keyboardShortcut(.leftArrow, modifiers: .command)
+            .help("\(label)  ⌘←")
+    }
 }
 
 /// The intentful look — **"paper + command field"** (ADR-0013).
@@ -29,14 +38,6 @@ public extension View {
 /// The visual source of truth is `mockups/theme-a-*.html`. Accent = steel-blue
 /// (chosen over terracotta to keep clear separation from the semantic `block` red,
 /// and to dodge the AI indigo tell — ADR-0013, Open decision ①).
-///
-/// **Migration note (this pass = tokens only, screens not yet ported).** A handful
-/// of names survive from the green era as *legacy aliases* so the ~30 call sites
-/// across the screen files keep compiling without being touched this pass:
-/// `bg`/`warm` are now flat `Color`s; `text`/`muted`/`faint` are paper-era inks;
-/// `inkOnWarm`/`selected`/`inkOnSelected` map onto the accent. The `.glass*`
-/// primitives are `@deprecated` shims onto the new solid surfaces — every call
-/// site emits a build warning, which *is* the checklist for the per-screen ports.
 public enum Theme {
     // MARK: Palette — destination (light / paper)
     // Flat paper ground; no gradients, no colored glows (ADR-0013).
@@ -91,35 +92,6 @@ public enum Theme {
     /// the physical notch. Opaque (nothing for reduce-transparency to do). On this
     /// black ground the accent should be the brightened `accentBright`.
     public static let island = Color.black
-
-    // MARK: Legacy aliases (green era → paper era) — kept so screen call sites
-    // compile this pass; retired as each screen is ported (ADR-0013 build order).
-
-    /// Legacy: the destination ground. Was a green `LinearGradient`; now flat paper.
-    public static let bg = paper
-    /// Legacy: the primary/affirmative fill. Was the warm coral gradient; now the
-    /// flat accent. Same `ShapeStyle` slot, so existing `.background(Theme.warm,…)`
-    /// call sites keep compiling.
-    public static let warm = accent
-    /// Legacy: primary text. Was white-on-green; now ink-on-paper.
-    public static let text = ink
-    /// Legacy: text drawn on the accent. Was dark-on-coral; now light-on-steel.
-    public static let inkOnWarm = onAccent
-    /// Legacy: the "in your lane" selected accent for site chips → the flat accent.
-    public static let selected = accent
-    /// Legacy: ink on a selected chip → light on accent.
-    public static let inkOnSelected = onAccent
-
-    // MARK: Surface — LEGACY translucency scale (the retired "glass" look).
-    // The new system is solid card + hairline; these doubles only feed the
-    // `@deprecated` `.glass*` shims and a few not-yet-ported screen call sites.
-    public enum Surface {
-        public static let fill = 0.07
-        public static let fillStrong = 0.12
-        public static let hairline = 0.16
-        public static let hairlineStrong = 0.30
-        public static let divider = 0.12
-    }
 
     // MARK: Radius — squared, small radii. The command field is the one soft shape.
     public enum Radius {
@@ -270,30 +242,6 @@ public extension View {
     func ambientCard(radius: CGFloat = Theme.Radius.banner) -> some View {
         modifier(AmbientCard(radius: radius))
     }
-
-    // MARK: Legacy "glass" shims (ADR-0013) — solid surfaces now, kept named so the
-    // screen call sites compile until each screen is ported. Each emits a deprecation
-    // warning, which is the migration checklist. A `fill`/`stroke` of 0 means "none".
-
-    @available(*, deprecated, renamed: "cardSurface", message: "Glass is retired (ADR-0013); now a solid card on paper.")
-    func glass<S: Shape>(_ shape: S,
-                         fill: Double = Theme.Surface.fill,
-                         stroke: Double = Theme.Surface.hairline) -> some View {
-        cardSurface(shape, fill: fill <= 0 ? nil : Theme.card, border: stroke <= 0 ? nil : Theme.line2)
-    }
-
-    @available(*, deprecated, renamed: "paperCard", message: "Glass is retired (ADR-0013); now a solid card on paper.")
-    func glassCard(_ radius: CGFloat = Theme.Radius.card,
-                   fill: Double = Theme.Surface.fill,
-                   stroke: Double = Theme.Surface.hairline) -> some View {
-        paperCard(radius, fill: fill <= 0 ? nil : Theme.card, border: stroke <= 0 ? nil : Theme.line2)
-    }
-
-    @available(*, deprecated, renamed: "paperPill", message: "Glass is retired (ADR-0013); now a solid pill on paper.")
-    func glassPill(fill: Double = Theme.Surface.fill,
-                   stroke: Double = Theme.Surface.hairline) -> some View {
-        paperPill(fill: fill <= 0 ? nil : Theme.card, border: stroke <= 0 ? nil : Theme.line2)
-    }
 }
 
 // MARK: - Ambient primitives (the system-citizen register)
@@ -370,6 +318,54 @@ public struct Orb: View {
     }
 }
 
+/// The wordmark's breathing mark — a flat accent disc with **no ring** (the ringless
+/// variant of `Orb`, for the Home top bar). A calm continuous breath (`scale 0.9 ↔ 1.0`)
+/// driven by the clock, NOT an `onAppear` toggle — so there is **no entrance/grow-in**:
+/// on appear it's already mid-breath, then it just keeps breathing. Honours reduce-motion
+/// (holds a calm mid-scale, no animation).
+public struct BrandMark: View {
+    public var size: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    public init(size: CGFloat = 20) { self.size = size }
+    private let period: Double = 6   // one calm breath every 6s
+    public var body: some View {
+        let disc = Circle().fill(Theme.accent).frame(width: size, height: size)
+        if reduceMotion {
+            disc.scaleEffect(0.95)
+        } else {
+            TimelineView(.animation) { context in
+                let t = context.date.timeIntervalSinceReferenceDate
+                let phase = (sin(2 * .pi * t / period) + 1) / 2   // 0…1, continuous (no jump on appear)
+                disc.scaleEffect(0.9 + 0.1 * phase)               // breathe 0.9 ↔ 1.0
+            }
+        }
+    }
+}
+
+/// The app icon, drawn from the same brand mark as `Orb` — a flat steel-blue
+/// aperture (solid core + thin static ring) on a paper ground. No gradient, no
+/// glow (the anti-slop opposite of the retired coral-on-green orb). Rendered to
+/// `Resources/AppIcon` at 1024 via the snapshot harness.
+public struct AppIconArt: View {
+    public var size: CGFloat
+    public init(size: CGFloat = 1024) { self.size = size }
+    public var body: some View {
+        ZStack {
+            Theme.paper
+            // static thin ring — the aperture
+            Circle()
+                .strokeBorder(Theme.accent.opacity(0.30), lineWidth: size * 0.020)
+                .frame(width: size * 0.60, height: size * 0.60)
+            // flat core
+            Circle()
+                .fill(Theme.accent)
+                .frame(width: size * 0.42, height: size * 0.42)
+        }
+        .frame(width: size, height: size)
+        .clipped()
+    }
+}
+
 /// Accent call-to-action — flat accent rectangle, light ink, no glow (ADR-0013).
 public struct CTAButton: View {
     let title: String
@@ -397,6 +393,36 @@ public struct ChipStyle: ButtonStyle {
             .padding(.horizontal, 13).padding(.vertical, 8)
             .paperPill(fill: configuration.isPressed ? Theme.tile : Theme.card)
             .handCursor()
+    }
+}
+
+/// A square, hairline-bordered icon button (the mockup `.iconbtn`) — the quiet
+/// in-session actions (more time · step away · stop) sit next to the primary CTA.
+/// Hover lifts the border + ink to the accent ink.
+public struct IconActionButton: View {
+    let systemName: String
+    let help: String
+    let action: () -> Void
+    @State private var hovering = false
+    public init(_ systemName: String, help: String, action: @escaping () -> Void) {
+        self.systemName = systemName; self.help = help; self.action = action
+    }
+    public var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(hovering ? Theme.ink : Theme.ink2)
+                .frame(width: 50, height: 50)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.Radius.card))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Radius.card)
+                        .stroke(hovering ? Theme.accent : Theme.line2)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.card))
+        }
+        .buttonStyle(.plain).handCursor()
+        .onHover { hovering = $0 }
+        .help(help)
     }
 }
 
@@ -484,16 +510,18 @@ public struct JailFreeCard: View {
 public struct ProgressRing: View {
     var fraction: Double
     var label: String
+    var sublabel: String?
     var tint: AnyShapeStyle
     var track: Color
     var ink: Color
     /// Defaults to the flat accent + hairline track. Ambient surfaces pass the
-    /// brightened accent + system-appropriate track/ink.
-    public init(fraction: Double, label: String,
+    /// brightened accent + system-appropriate track/ink. `sublabel` renders a small
+    /// caption under the figure (e.g. "left" for a countdown).
+    public init(fraction: Double, label: String, sublabel: String? = nil,
                 tint: AnyShapeStyle = AnyShapeStyle(Theme.accent),
                 track: Color = Theme.line2,
                 ink: Color = Theme.ink) {
-        self.fraction = fraction; self.label = label
+        self.fraction = fraction; self.label = label; self.sublabel = sublabel
         self.tint = tint; self.track = track; self.ink = ink
     }
     public var body: some View {
@@ -503,7 +531,15 @@ public struct ProgressRing: View {
                 .trim(from: 0, to: max(0.01, min(1, fraction)))
                 .stroke(tint, style: StrokeStyle(lineWidth: 9, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-            Text(label).font(Theme.mono(19, .semibold)).foregroundStyle(ink)
+            VStack(spacing: 4) {
+                Text(label).font(Theme.mono(19, .semibold)).foregroundStyle(ink)
+                if let sublabel {
+                    Text(sublabel)
+                        .font(Theme.rounded(10, .semibold))
+                        .foregroundStyle(Theme.muted)
+                        .textCase(.lowercase)
+                }
+            }
         }
     }
 }

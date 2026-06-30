@@ -109,6 +109,23 @@ case "done":
         print("no active session")
     }
 
+case "export-log":
+    // Dump the private replay log (Rung 4) as JSON to stdout — pipe it straight into
+    // the harness: `intentful export-log > log.json` then
+    // `python3 eval/personalization/replay.py log.json`. Read-only; nothing is sent.
+    let state = store.load()
+    let export = SessionLogExport(exportedAt: Date(), entries: state.sessionLog)
+    if let data = try? export.json(), let s = String(data: data, encoding: .utf8) {
+        print(s)
+    } else {
+        FileHandle.standardError.write(Data("could not encode the session log\n".utf8))
+    }
+
+case "export-kept":
+    // Dump the kept-ideas store (MCP-GATE Phase 2) as JSON to stdout. Read-only;
+    // on-device, nothing is sent. Inspect what you parked: `intentful export-kept`.
+    printJSON(store.load().keptIdeas)
+
 case "break":
     let engine = loadEngine(); engine.takeBreak(); save(engine)
     print("taking 15. that's okay.")
@@ -132,6 +149,8 @@ default:
       intentful extend                take a taper extension when time's up
       intentful done                  finish + celebrate
       intentful break                 take a managed 15
+      intentful export-log            dump the private replay log as JSON (Rung 4)
+      intentful export-kept           dump the kept-ideas store as JSON (MCP-GATE)
       intentful demo                  run a scripted end-to-end scenario
       intentful reset                 clear state
 

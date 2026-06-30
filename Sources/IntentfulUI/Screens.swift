@@ -1,579 +1,10 @@
 import SwiftUI
+import AppKit
 import IntentfulCore
 
-// MARK: - Gate (the home shelf — "what are you here to do?")
-
-/// Which favourite the create/edit sheet is for (nil case = a fresh one).
-enum FavSheet: Identifiable {
-    case new
-    case edit(Favourite)
-    var id: String { if case .edit(let f) = self { return f.id.uuidString } else { return "new" } }
-    var target: Favourite? { if case .edit(let f) = self { return f } else { return nil } }
-}
-
-public struct GateView: View {
-    @ObservedObject var vm: SessionViewModel
-    public init(vm: SessionViewModel) { self.vm = vm }
-
-    public var body: some View {
-        ScrollView {
-            HomeContent(vm: vm).padding(.vertical, Theme.Space.xl)
-        }
-        .background(Theme.bg)
-    }
-}
-
-/// The home content, split out (like ShapingContent/SettingsContent) so the
-/// ImageRenderer snapshot can draw it without a live ScrollView.
-public struct HomeContent: View {
-    @ObservedObject var vm: SessionViewModel
-    @State private var favSheet: FavSheet?
-    public init(vm: SessionViewModel) { self.vm = vm }
-
-    public var body: some View {
-        VStack(spacing: 20) {
-            // Orb sits high — small + calm, above the prompt (was a big centred orb).
-            Orb(size: 76)
-            Text("what are you here to do?")
-                .font(Theme.rounded(27, .bold)).foregroundStyle(Theme.ink)
-
-            inputField
-
-            // The moment you start typing, the lane is shaped inline — the default
-            // action is just "start", no Screen-B detour (AI-SHAPING S1). The shelf
-            // recedes while a draft is in flight.
-            if vm.inlineLane != nil {
-                inlineShape
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-            } else {
-                VStack(spacing: 22) {
-                    if !vm.favourites.isEmpty {
-                        section("favourites") {
-                            ForEach(vm.favourites) { fav in
-                                FavouriteRow(fav: fav, minutesToday: vm.minutesToday(for: fav),
-                                             onStart: { vm.startFavourite(fav) },
-                                             onEdit: { favSheet = .edit(fav) },
-                                             onRemove: { vm.removeFavourite(fav.id) })
-                            }
-                            AddFavouriteRow { favSheet = .new }
-                        }
-                    } else {
-                        // Brand-new user: invite the first favourite + a couple of examples.
-                        VStack(spacing: 10) {
-                            AddFavouriteRow { favSheet = .new }
-                            if vm.homeRecents.isEmpty { exampleChips }
-                        }
-                    }
-
-                    if !vm.homeRecents.isEmpty {
-                        section("↺ history") {
-                            ForEach(vm.homeRecents, id: \.endedAt) { s in
-                                RecentRow(session: s) { vm.draft = s.intentSummary; vm.shape() }
-                            }
-                        }
-                    }
-                }
-                .frame(maxWidth: 560)
-            }
-
-            utilityBar.padding(.top, 6)
-        }
-        .animation(.easeOut(duration: 0.22), value: vm.inlineLane != nil)
-        .frame(maxWidth: 560)
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, Theme.Space.xxl)
-        .sheet(item: $favSheet) { s in
-            AddFavouriteSheet(vm: vm, existing: s.target) { favSheet = nil }
-        }
-    }
-
-    // The input — detached, with the clear "shape it →" button right at the top.
-    private var inputField: some View {
-        HStack(spacing: 12) {
-            ZStack(alignment: .leading) {
-                if vm.draft.isEmpty {
-                    Text("name it… e.g. write the Q3 memo for 45 min")
-                        .font(Theme.rounded(17, .semibold)).foregroundStyle(Theme.faint)
-                }
-                TextField("", text: $vm.draft, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(Theme.rounded(17, .semibold))
-                    .foregroundStyle(Theme.ink).tint(Theme.accent)
-                    .onSubmit { vm.shape() }
-                    .onChange(of: vm.draft) { vm.refreshInline() }
-            }
-            Button { vm.shape() } label: {
-                Text("shape it →")
-                    .font(Theme.rounded(14, .bold)).foregroundStyle(Theme.onAccent)
-                    .padding(.horizontal, 16).padding(.vertical, 11)
-                    .background(Theme.accent, in: RoundedRectangle(cornerRadius: Theme.Radius.button))
-            }
-            .buttonStyle(.plain).handCursor()
-            .opacity(vm.draft.trimmingCharacters(in: .whitespaces).isEmpty ? 0.5 : 1)
-        }
-        .padding(.horizontal, 16).padding(.vertical, 14)
-        .paperCard(Theme.Radius.field)
-        // The one place a soft neutral shadow is allowed — to lift the field (ADR-0013).
-        .shadow(color: Theme.ink.opacity(0.10), radius: 24, y: 12)
-        .frame(maxWidth: 540)
-    }
-
-    // MARK: Inline shaped lane (AI-SHAPING S1) — the session assembles itself under
-    // the field as you type. Show-don't-tell (ADR-0011): no narration, no "shaped
-    // this" line — the chips ARE the shaping. Form follows mockups/theme-a-typing.html:
-    // a flow of the duration + real-icon tiles + site globes + a ＋ to add more, then
-    // the one accent action. Confidence is still computed (it steers the rules), it's
-    // just not announced.
-    @ViewBuilder private var inlineShape: some View {
-        if let lane = vm.inlineLane {
-            VStack(alignment: .leading, spacing: 14) {
-                if vm.inlineApps.isEmpty && vm.inlineSites.isEmpty {
-                    Text("no apps or sites yet — add what you need, or just start")
-                        .font(Theme.rounded(13)).foregroundStyle(Theme.muted)
-                } else {
-                    InlineFlow(spacing: 9, lineSpacing: 9) {
-                        Text(Self.durationText(lane.intent))
-                            .font(Theme.mono(12.5, .bold)).foregroundStyle(Theme.onAccent)
-                            .padding(.horizontal, 12).padding(.vertical, 9)
-                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous))
-                        ForEach(vm.inlineApps, id: \.self) { app in
-                            InlineToolChip(target: app) { vm.removeInlineApp(app) }
-                        }
-                        ForEach(vm.inlineSites, id: \.self) { site in
-                            InlineToolChip(target: site) { vm.removeInlineSite(site) }
-                        }
-                        Button { vm.shape() } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.muted)
-                                .frame(width: 34, height: 34)
-                                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous)
-                                    .strokeBorder(Theme.line2, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
-                        }
-                        .buttonStyle(.plain).handCursor().help("add an app or site")
-                    }
-                }
-
-                Button { vm.startInline() } label: {
-                    Text("start intentful session")
-                        .font(Theme.rounded(14, .bold)).foregroundStyle(Theme.onAccent)
-                        .padding(.horizontal, 18).padding(.vertical, 11)
-                        .background(Theme.accent, in: RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
-                }
-                .buttonStyle(.plain).handCursor()
-            }
-            .frame(maxWidth: 540, alignment: .leading)
-            .padding(.horizontal, 2)
-        }
-    }
-
-    /// The planned length, set in mono — the one figure the inline lane states.
-    static func durationText(_ intent: Intent) -> String {
-        guard let d = intent.plannedDuration else { return "open-ended" }
-        return "\(Int(d / 60)) min"
-    }
-
-    private var exampleChips: some View {
-        HStack(spacing: 9) {
-            ChipButton("🧠 Q3 memo · 45m") { vm.draft = "write the Q3 memo for 45 min" }
-            ChipButton("✉️ inbox · 30m") { vm.draft = "reply to emails for 30 min" }
-            ChipButton("🌴 free play") { vm.draft = "15 min free play" }
-        }
-    }
-
-    // Settings is now a LABELLED bottom bar — no more tiny top-right gear.
-    private var utilityBar: some View {
-        HStack(spacing: 10) {
-            UtilPill(title: "⚙ settings") { vm.showingSettings = true }
-            UtilPill(title: "🛠 debug", ghost: true) { vm.showingDebug = true }
-            Spacer()
-            JailFreeCard { vm.takeBreak() }
-        }
-        .frame(maxWidth: 560)
-        .padding(.top, 12)
-        .overlay(alignment: .top) {
-            Rectangle().fill(Theme.line).frame(height: 1)
-        }
-    }
-
-    @ViewBuilder private func section<Content: View>(_ title: String, hint: String? = nil,
-                                                     @ViewBuilder _ rows: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                Text(title).font(Theme.rounded(13, .bold)).foregroundStyle(Theme.muted)
-                if let hint {
-                    Spacer()
-                    Text(hint).font(Theme.rounded(11.5, .medium)).foregroundStyle(Theme.faint)
-                }
-            }
-            .padding(.horizontal, 2)
-            rows()
-        }
-    }
-}
-
-// MARK: - Home rows
-
-/// A pick in the inline shaped lane: its real app icon (ADR-0005) or a site globe,
-/// with a one-tap remove (the inline ＋/－). Adding deeper is the "shape it →" escape.
-struct InlineToolChip: View {
-    let target: Target
-    var onRemove: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        ZStack(alignment: .topTrailing) {
-            tile
-            Button(action: onRemove) {
-                Image(systemName: "minus.circle.fill")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.card, Theme.ink2)
-            }
-            .buttonStyle(.plain).handCursor()
-            .opacity(hovering ? 1 : 0)
-            .offset(x: 5, y: -5)
-        }
-        .help("remove \(target.name)")
-        .onHover { hovering = $0 }
-    }
-
-    @ViewBuilder private var tile: some View {
-        if target.type == .app {
-            AppIcon(target: target)
-                .frame(width: 34, height: 34)
-                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous))
-        } else {
-            // a website: the globe in a tile well + its domain (ADR-0005)
-            HStack(spacing: 8) {
-                Image(systemName: "globe")
-                    .font(.system(size: 12)).foregroundStyle(Theme.ink2)
-                    .frame(width: 22, height: 22)
-                    .background(Theme.tile, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                Text(target.name).font(Theme.rounded(12.5, .semibold)).foregroundStyle(Theme.ink2)
-            }
-            .padding(.leading, 6).padding(.trailing, 12).padding(.vertical, 5)
-            .cardSurface(RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous))
-        }
-    }
-}
-
-/// A minimal flow layout — lays children left-to-right, wrapping to the next line
-/// when the row is full. Used by the inline shaped lane so the duration + app tiles
-/// + site chips + ＋ reflow instead of clipping. (No first-party flow in SwiftUI.)
-struct InlineFlow: Layout {
-    var spacing: CGFloat = 9
-    var lineSpacing: CGFloat = 9
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxW = proposal.width ?? .infinity
-        var x: CGFloat = 0, y: CGFloat = 0, lineH: CGFloat = 0, widest: CGFloat = 0
-        for v in subviews {
-            let s = v.sizeThatFits(.unspecified)
-            if x > 0, x + s.width > maxW { x = 0; y += lineH + lineSpacing; lineH = 0 }
-            x += s.width + spacing
-            lineH = max(lineH, s.height)
-            widest = max(widest, x - spacing)
-        }
-        return CGSize(width: min(widest, maxW), height: y + lineH)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let maxW = bounds.width
-        var x: CGFloat = 0, y: CGFloat = 0, lineH: CGFloat = 0
-        for v in subviews {
-            let s = v.sizeThatFits(.unspecified)
-            if x > 0, x + s.width > maxW { x = 0; y += lineH + lineSpacing; lineH = 0 }
-            v.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + y),
-                    anchor: .topLeading, proposal: ProposedViewSize(s))
-            x += s.width + spacing
-            lineH = max(lineH, s.height)
-        }
-    }
-}
-
-/// A cultivated favourite: big pickable glyph, intent name, caption-less member app
-/// icons (ADR-0005), and today's banked credit. Tap the row to start it.
-struct FavouriteRow: View {
-    let fav: Favourite
-    let minutesToday: Int
-    var onStart: () -> Void
-    var onEdit: () -> Void
-    var onRemove: () -> Void
-
-    var body: some View {
-        HStack(spacing: 14) {
-            Text(fav.glyph.isEmpty ? "⭑" : fav.glyph)
-                .font(.system(size: 25))
-                .frame(width: 50, height: 50)
-                .background(Theme.tile, in: RoundedRectangle(cornerRadius: Theme.Radius.card))
-                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card).stroke(Theme.line2))
-
-            VStack(alignment: .leading, spacing: 7) {
-                Text(fav.name).font(Theme.rounded(16.5, .bold)).foregroundStyle(Theme.ink).lineLimit(1)
-                if !fav.targets.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(Array(fav.targets.prefix(5)), id: \.self) { MemberIcon(target: $0) }
-                        if fav.targets.count > 5 {
-                            Text("+\(fav.targets.count - 5)")
-                                .font(Theme.rounded(11, .bold)).foregroundStyle(Theme.muted)
-                                .frame(width: 24, height: 24)
-                                .background(Theme.tile, in: RoundedRectangle(cornerRadius: Theme.Radius.chip))
-                        }
-                    }
-                }
-            }
-            Spacer(minLength: 8)
-
-            // Banked credit — additive, never a target. Nothing shows until earned.
-            if minutesToday > 0 {
-                (Text("\(minutesToday)").font(Theme.mono(13, .semibold)).foregroundStyle(Theme.ink)
-                 + Text(" min today").font(Theme.rounded(12.5, .semibold)).foregroundStyle(Theme.muted))
-            }
-
-            Menu {
-                Button("edit", action: onEdit)
-                Button("remove", role: .destructive, action: onRemove)
-            } label: {
-                Text("⋯").font(Theme.rounded(20, .bold)).foregroundStyle(Theme.faint)
-                    .frame(width: 26, height: 30)
-            }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-            .fixedSize().handCursor()
-        }
-        .padding(.horizontal, 14).padding(.vertical, 13)
-        .paperCard(Theme.Radius.card)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onStart)
-        .handCursor()
-    }
-}
-
-/// A finished session, shown in the SAME row language as favourites (dimmed, ↺).
-struct RecentRow: View {
-    let session: CompletedSession
-    var onResume: () -> Void
-    var body: some View {
-        HStack(spacing: 14) {
-            Text("↺").font(.system(size: 20, weight: .bold, design: .rounded)).foregroundStyle(Theme.muted)
-                .frame(width: 50, height: 50)
-                .background(Theme.tile, in: RoundedRectangle(cornerRadius: Theme.Radius.card))
-                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card).stroke(Theme.line2))
-            VStack(alignment: .leading, spacing: 7) {
-                Text(session.intentSummary).font(Theme.rounded(15.5, .bold)).foregroundStyle(Theme.ink).lineLimit(1)
-                if !session.targets.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(Array(session.targets.prefix(5)), id: \.self) { MemberIcon(target: $0) }
-                        if session.targets.count > 5 {
-                            Text("+\(session.targets.count - 5)")
-                                .font(Theme.rounded(11, .bold)).foregroundStyle(Theme.muted)
-                                .frame(width: 24, height: 24)
-                                .background(Theme.tile, in: RoundedRectangle(cornerRadius: Theme.Radius.chip))
-                        }
-                    }
-                }
-            }
-            Spacer(minLength: 8)
-            (Text(prefix + " · ").font(Theme.rounded(12.5, .semibold)).foregroundStyle(Theme.muted)
-             + Text("\(session.focusedMinutes) min").font(Theme.mono(12, .semibold)).foregroundStyle(Theme.muted))
-        }
-        .padding(.horizontal, 14).padding(.vertical, 12)
-        .paperCard(Theme.Radius.card)
-        .opacity(0.82)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onResume)
-        .handCursor()
-    }
-    private var prefix: String {
-        let cal = Calendar.current
-        if cal.isDateInToday(session.endedAt) { return "last time" }
-        if cal.isDateInYesterday(session.endedAt) { return "yesterday" }
-        return "earlier"
-    }
-}
-
-/// The dashed "＋ add a favourite" row that invites cultivation.
-struct AddFavouriteRow: View {
-    var onTap: () -> Void
-    var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 11) {
-                Text("＋").font(.system(size: 19, weight: .bold, design: .rounded)).foregroundStyle(Theme.muted)
-                Text("add a favourite").font(Theme.rounded(14, .semibold)).foregroundStyle(Theme.muted)
-                Spacer()
-            }
-            .padding(.horizontal, 16).padding(.vertical, 14)
-            .contentShape(Rectangle())
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card)
-                .strokeBorder(Theme.line2, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
-        }
-        .buttonStyle(.plain).handCursor()
-    }
-}
-
-/// A member app icon (real macOS icon) or the globe for a site — no caption.
-struct MemberIcon: View {
-    let target: Target
-    var body: some View {
-        Group {
-            if target.type == .app {
-                AppIcon(target: target).frame(width: 24, height: 24)
-                    .clipShape(RoundedRectangle(cornerRadius: 7))
-            } else {
-                Text("🌐").font(.system(size: 12)).frame(width: 24, height: 24)
-                    .background(Theme.tile, in: RoundedRectangle(cornerRadius: Theme.Radius.chip))
-            }
-        }
-        .shadow(color: Theme.ink.opacity(0.12), radius: 2, y: 1)
-        .help(target.name)
-    }
-}
-
-/// A small labelled utility pill for the bottom bar.
-struct UtilPill: View {
-    let title: String
-    var ghost: Bool = false
-    var action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            Text(title).font(Theme.rounded(12.5, .semibold)).foregroundStyle(Theme.muted)
-                .padding(.horizontal, 13).padding(.vertical, 8)
-                .paperPill(fill: ghost ? nil : Theme.card, border: ghost ? nil : Theme.line2)
-        }
-        .buttonStyle(.plain).handCursor()
-    }
-}
-
-/// A plain translucent chip (the brand-new-user examples).
-struct ChipButton: View {
-    let title: String
-    let action: () -> Void
-    init(_ title: String, action: @escaping () -> Void) { self.title = title; self.action = action }
-    var body: some View { Button(title, action: action).buttonStyle(ChipStyle()) }
-}
-
-// MARK: - Add / edit a favourite
-
-struct AddFavouriteSheet: View {
-    @ObservedObject var vm: SessionViewModel
-    let existing: Favourite?
-    var onClose: () -> Void
-
-    @State private var glyph: String
-    @State private var name: String
-    @State private var picks: [Target]
-    @State private var query = ""
-
-    init(vm: SessionViewModel, existing: Favourite?, onClose: @escaping () -> Void) {
-        self.vm = vm; self.existing = existing; self.onClose = onClose
-        _glyph = State(initialValue: existing?.glyph ?? "⭑")
-        _name = State(initialValue: existing?.name ?? "")
-        _picks = State(initialValue: existing?.targets ?? [])
-    }
-
-    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(existing == nil ? "new favourite" : "edit favourite")
-                .font(Theme.rounded(20, .bold)).foregroundStyle(Theme.ink)
-
-            // glyph picker
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(SessionViewModel.favouriteGlyphs, id: \.self) { g in
-                        Button { glyph = g } label: {
-                            Text(g).font(.system(size: 22))
-                                .frame(width: 42, height: 42)
-                                .background(glyph == g ? AnyShapeStyle(Theme.accent)
-                                                       : AnyShapeStyle(Theme.card),
-                                            in: RoundedRectangle(cornerRadius: Theme.Radius.card))
-                                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card)
-                                    .stroke(glyph == g ? Color.clear : Theme.line2))
-                        }
-                        .buttonStyle(.plain).handCursor()
-                    }
-                }
-                .padding(.horizontal, 1)
-            }
-
-            // name
-            TextField("", text: $name, prompt: Text("name it — e.g. catch up on inbox")
-                        .foregroundStyle(Theme.faint))
-                .textFieldStyle(.plain)
-                .font(Theme.rounded(16, .semibold)).foregroundStyle(Theme.ink).tint(Theme.accent)
-                .padding(.horizontal, 13).padding(.vertical, 11)
-                .paperCard(Theme.Radius.chip)
-
-            // apps
-            Text("which apps belong?").font(Theme.rounded(12.5, .bold)).foregroundStyle(Theme.muted)
-            TextField("", text: $query, prompt: Text("search apps").foregroundStyle(Theme.faint))
-                .textFieldStyle(.plain)
-                .font(Theme.rounded(13)).foregroundStyle(Theme.ink).tint(Theme.accent)
-                .padding(.horizontal, 11).padding(.vertical, 8)
-                .paperCard(Theme.Radius.chip)
-
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 66), spacing: 8)], alignment: .leading, spacing: 14) {
-                    ForEach(vm.shapingSearchResults(query), id: \.self) { app in
-                        PickTile(target: app, selected: isPicked(app)) { toggle(app) }
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-            .frame(height: 210)
-
-            HStack {
-                Button("cancel", action: onClose).buttonStyle(ChipStyle())
-                Spacer()
-                CTAButton(existing == nil ? "add favourite" : "save") {
-                    guard !trimmedName.isEmpty else { return }
-                    let fav = Favourite(id: existing?.id ?? UUID(), glyph: glyph,
-                                        name: trimmedName, intentText: trimmedName, targets: picks)
-                    if existing == nil { vm.addFavourite(fav) } else { vm.updateFavourite(fav) }
-                    onClose()
-                }
-                .opacity(trimmedName.isEmpty ? 0.5 : 1)
-            }
-        }
-        .padding(Theme.Space.lg)
-        .frame(width: 460)
-        .background(Theme.bg)
-    }
-
-    private func isPicked(_ t: Target) -> Bool { TargetMatcher.matches(t, anyOf: picks) }
-    private func toggle(_ t: Target) {
-        if let i = picks.firstIndex(where: { TargetMatcher.matches($0, t) }) { picks.remove(at: i) }
-        else { picks.append(t) }
-    }
-}
-
-/// An icon tile in the favourite's app picker (iOS-home-screen style, like shaping).
-struct PickTile: View {
-    let target: Target
-    let selected: Bool
-    var onTap: () -> Void
-    var body: some View {
-        Button(action: onTap) {
-            VStack(spacing: 6) {
-                ZStack(alignment: .topTrailing) {
-                    AppIcon(target: target).frame(width: 50, height: 50)
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.tile))
-                        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.tile)
-                            .stroke(selected ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.clear), lineWidth: 2.5))
-                        .opacity(selected ? 1 : 0.85)
-                    if selected {
-                        Text("✓").font(.system(size: 10, weight: .black, design: .rounded))
-                            .foregroundStyle(Theme.onAccent)
-                            .frame(width: 18, height: 18).background(Theme.accent, in: Circle())
-                            .offset(x: 6, y: -6)
-                    }
-                }
-                Text(target.name).font(Theme.rounded(10, .medium)).foregroundStyle(Theme.muted)
-                    .lineLimit(1).frame(maxWidth: 62)
-            }
-        }
-        .buttonStyle(.plain).handCursor()
-    }
-}
+// The Home screen (the command field) lives in `Home.swift`. This file holds the
+// in-session + navigation screens: Focus, Done, Break, the menu-bar panel, and the
+// live `RootView` router.
 
 // MARK: - Focus (+ taper when expired)
 
@@ -583,104 +14,127 @@ public struct FocusView: View {
     let totalMin: Int?
     let expired: Bool
     let openFreely: [Target]
+    let safelist: [Target]
     let candidateApps: [Target]
     let candidateSites: [Target]
     var onDone: () -> Void
     var onBreak: () -> Void
     var onExtend: () -> Void
+    var onCancel: () -> Void
     var onAllow: (Target, Bool) -> Void
     var onDisallow: (Target) -> Void
     var onOpen: (Target) -> Void
 
     @State private var showAdd = false
+    @State private var confirmStop = false
 
     public init(intent: String, elapsedMin: Int, totalMin: Int?, expired: Bool,
-                openFreely: [Target] = [], candidateApps: [Target] = [], candidateSites: [Target] = [],
+                openFreely: [Target] = [], safelist: [Target] = [],
+                candidateApps: [Target] = [], candidateSites: [Target] = [],
                 onDone: @escaping () -> Void, onBreak: @escaping () -> Void, onExtend: @escaping () -> Void,
+                onCancel: @escaping () -> Void = {},
                 onAllow: @escaping (Target, Bool) -> Void = { _, _ in },
                 onDisallow: @escaping (Target) -> Void = { _ in },
                 onOpen: @escaping (Target) -> Void = { _ in }) {
         self.intent = intent; self.elapsedMin = elapsedMin; self.totalMin = totalMin; self.expired = expired
-        self.openFreely = openFreely; self.candidateApps = candidateApps; self.candidateSites = candidateSites
-        self.onDone = onDone; self.onBreak = onBreak; self.onExtend = onExtend
+        self.openFreely = openFreely; self.safelist = safelist
+        self.candidateApps = candidateApps; self.candidateSites = candidateSites
+        self.onDone = onDone; self.onBreak = onBreak; self.onExtend = onExtend; self.onCancel = onCancel
         self.onAllow = onAllow; self.onDisallow = onDisallow; self.onOpen = onOpen
     }
 
     public var body: some View {
+        // Mockup order (theme-a-screens.html · 03 focusing): the ring leads, then the
+        // "focusing on" label + intent, then the tray, then the actions.
         VStack(spacing: 20) {
-            Text(expired ? "time's up 🌱" : "focusing on")
-                .font(Theme.rounded(15, .semibold)).foregroundStyle(Theme.muted)
-            Text(intent)
-                .font(Theme.rounded(28, .bold)).foregroundStyle(Theme.ink)
-                .multilineTextAlignment(.center)
-            ProgressRing(fraction: fraction, label: ringLabel).frame(width: 130, height: 130)
+            ProgressRing(fraction: fraction, label: ringLabel, sublabel: ringSublabel)
+                .frame(width: 130, height: 130)
 
-            HStack(spacing: 14) {
-                CTAButton("i'm done ✓", action: onDone)
-                if expired {
-                    Button("5 more minutes", action: onExtend).buttonStyle(ChipStyle())
-                } else {
-                    Button("take 15", action: onBreak).buttonStyle(ChipStyle())
-                }
+            VStack(spacing: 6) {
+                Text(expired ? "time's up 🌱" : "focusing on")
+                    .font(Theme.rounded(15, .semibold)).foregroundStyle(Theme.muted)
+                Text(intent)
+                    .font(Theme.rounded(28, .bold)).foregroundStyle(Theme.ink)
+                    .multilineTextAlignment(.center)
             }
 
-            if !openFreely.isEmpty { allowedSection }
+            sessionTray
+                .padding(.top, 14)
+
+            HStack(spacing: 10) {
+                CTAButton("✓ i'm done", action: onDone)
+                // more time — bump the deadline (taper kicks in once expired). Only for a
+                // timeboxed session; an open-ended one has no countdown to extend.
+                if totalMin != nil {
+                    IconActionButton("goforward.plus", help: "more time", action: onExtend)
+                }
+                if !expired {
+                    // mid-session → step away (holds the timer, stays in-session).
+                    IconActionButton("pause.fill", help: "step away — holds the timer", action: onBreak)
+                }
+                stopButton
+            }
+            .padding(.top, 14)
         }
         .screen()
     }
 
-    private var allowedSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("open freely")
-                    .font(Theme.rounded(12, .semibold)).foregroundStyle(Theme.muted)
-                Spacer()
-                Button { showAdd = true } label: {
-                    Text("+ allow something").font(Theme.rounded(12, .bold)).foregroundStyle(Theme.ink)
-                }
-                .buttonStyle(.plain).handCursor()
+    // The session's open apps + sites as large, tappable tiles, with a trailing
+    // (+) to add one mid-session — reuses the same picker as shaping/settings.
+    private var sessionTray: some View {
+        FlowLayout(spacing: 14, rowSpacing: 16) {
+            ForEach(allowedApps + allowedSites, id: \.self) { target in
+                SessionTile(target: target, onOpen: { onOpen(target) }, onRemove: { onDisallow(target) })
+            }
+            AddSessionTile { showAdd = true }
                 .popover(isPresented: $showAdd, arrowEdge: .bottom) {
                     AddTargetPopover(apps: candidateApps, sites: candidateSites) { target, remember in
                         onAllow(target, remember); showAdd = false
                     }
                 }
-            }
-            if !allowedApps.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 66), spacing: 8)], alignment: .leading, spacing: 16) {
-                    ForEach(allowedApps, id: \.self) { target in
-                        AllowedAppTile(target: target, onOpen: { onOpen(target) }, onRemove: { onDisallow(target) })
-                    }
-                }
-            }
-            if !allowedSites.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 8)], alignment: .leading, spacing: 8) {
-                    ForEach(allowedSites, id: \.self) { target in
-                        AllowedChip(target: target, onOpen: { onOpen(target) }) { onDisallow(target) }
-                    }
-                }
-            }
         }
-        .padding(16)
-        .frame(maxWidth: 540)
-        .paperCard()
+        .frame(maxWidth: 640)
     }
 
-    private var allowedApps: [Target] { openFreely.filter { $0.type == .app } }
-    private var allowedSites: [Target] { openFreely.filter { $0.type == .site } }
+    // Stop early — discards without recording (vm.cancel). A quiet icon, behind a
+    // confirm so it's never a one-tap accident.
+    private var stopButton: some View {
+        IconActionButton("xmark", help: "stop session") { confirmStop = true }
+        .confirmationDialog("stop this session?", isPresented: $confirmStop, titleVisibility: .visible) {
+            Button("stop session", role: .destructive, action: onCancel)
+            Button("keep going", role: .cancel) {}
+        } message: {
+            Text("this one won't be saved.")
+        }
+    }
 
-    // Time LEFT — the ring starts full and drains as the session burns down.
+    // The always-allowed apps/sites (1Password, Messages, …) join every session, so
+    // they'd clutter the tray without telling the user anything about *this* session.
+    // Show only what shapes this lane — drop anything on the safelist (ADR-0017 white).
+    private var allowedApps: [Target] {
+        openFreely.filter { $0.type == .app && !TargetMatcher.matches($0, anyOf: safelist) }
+    }
+    private var allowedSites: [Target] {
+        openFreely.filter { $0.type == .site && !TargetMatcher.matches($0, anyOf: safelist) }
+    }
+
+    // Time LEFT — the ring starts full and drains as the session burns down, and the
+    // figure counts the remaining minutes down (never the minutes already spent).
     private var fraction: Double {
         guard let t = totalMin, t > 0 else { return 1 }
         return max(0, 1 - Double(elapsedMin) / Double(t))
     }
     private var ringLabel: String {
-        totalMin != nil ? "\(elapsedMin)/\(totalMin!)m" : "\(elapsedMin)m"
+        guard let t = totalMin else { return "\(elapsedMin)m" }
+        return "\(max(0, t - elapsedMin))m"
     }
+    private var ringSublabel: String? { totalMin != nil ? "left" : nil }
 }
 
-/// An in-lane app on the Focus screen, iOS-home-screen style (same look as the
-/// shaping grid): tap the icon to open it now, the × badge to drop it from the lane.
-struct AllowedAppTile: View {
+/// A session app/site on the Focus screen, iOS-home-screen style (same look as the
+/// shaping grid): tap the icon to open it now, the × badge to drop it from the
+/// session. Apps carry their real macOS icon; sites show the globe well (ADR-0005).
+struct SessionTile: View {
     let target: Target
     var onOpen: () -> Void
     var onRemove: () -> Void
@@ -688,8 +142,8 @@ struct AllowedAppTile: View {
         Button(action: onOpen) {
             VStack(spacing: 6) {
                 ZStack(alignment: .topTrailing) {
-                    AppIcon(target: target)
-                        .frame(width: 54, height: 54)
+                    icon
+                        .frame(width: 58, height: 58)
                         .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.tile))
                         .shadow(color: Theme.ink.opacity(0.15), radius: 3, y: 2)
                     Button(action: onRemove) {
@@ -702,47 +156,102 @@ struct AllowedAppTile: View {
                     }
                     .buttonStyle(.plain).handCursor()
                     .offset(x: 6, y: -6)
-                    .help("remove from lane")
+                    .help("remove from session")
                 }
                 Text(target.name)
                     .font(Theme.rounded(10, .medium))
                     .foregroundStyle(Theme.ink)
-                    .lineLimit(1).frame(maxWidth: 64)
+                    .lineLimit(1).frame(maxWidth: 70)
             }
         }
         .buttonStyle(.plain).handCursor()
         .help("open \(target.name)")
     }
+
+    @ViewBuilder private var icon: some View {
+        if target.type == .app {
+            AppIcon(target: target)
+        } else {
+            ZStack {
+                Theme.tile
+                Image(systemName: "globe")
+                    .font(.system(size: 25, weight: .regular))
+                    .foregroundStyle(Theme.ink2)
+            }
+        }
+    }
 }
 
-struct AllowedChip: View {
-    let target: Target
-    var onOpen: () -> Void = {}
-    var onRemove: () -> Void
+/// The trailing (+) tile — opens the app/site picker to add a target mid-session.
+struct AddSessionTile: View {
+    var onTap: () -> Void
     var body: some View {
-        HStack(spacing: 5) {
-            // Tapping the icon+name launches the target; the × stays a separate hit area.
-            Button(action: onOpen) {
-                HStack(spacing: 5) {
-                    // Apps always carry their real icon (never a glyph stand-in — ADR-0005).
-                    if target.type == .app {
-                        AppIcon(target: target).frame(width: 16, height: 16)
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                    } else {
-                        Text("🌐").font(.system(size: 11))
-                    }
-                    Text(target.name).font(Theme.rounded(12, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-                }
+        Button(action: onTap) {
+            VStack(spacing: 6) {
+                RoundedRectangle(cornerRadius: Theme.Radius.tile)
+                    .strokeBorder(Theme.line2, style: StrokeStyle(lineWidth: 1.5, dash: [4]))
+                    .frame(width: 58, height: 58)
+                    .overlay(
+                        Image(systemName: "plus")
+                            .font(.system(size: 22, weight: .regular))
+                            .foregroundStyle(Theme.muted)
+                    )
+                Text("add")
+                    .font(Theme.rounded(10, .medium))
+                    .foregroundStyle(Theme.muted)
             }
-            .buttonStyle(.plain).handCursor()
-            Button(action: onRemove) {
-                Text("×").font(Theme.rounded(13, .bold)).foregroundStyle(Theme.muted)
-            }
-            .buttonStyle(.plain).handCursor()
         }
-        .padding(.horizontal, 10).padding(.vertical, 6)
-        .paperPill()
-        .help("open \(target.name)")
+        .buttonStyle(.plain).handCursor()
+        .help("add an app or site to this session")
+    }
+}
+
+/// A wrapping, center-aligned flow — so a lone tile sits centered under the ring
+/// and many tiles wrap into centered rows (the focus tray).
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 14
+    var rowSpacing: CGFloat = 16
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        let rows = rows(maxWidth: maxWidth, subviews: subviews)
+        let width = rows.map(\.width).max() ?? 0
+        let height = rows.map(\.height).reduce(0, +) + rowSpacing * CGFloat(max(0, rows.count - 1))
+        return CGSize(width: min(width, maxWidth), height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {
+        var y = bounds.minY
+        for row in rows(maxWidth: bounds.width, subviews: subviews) {
+            var x = bounds.minX + (bounds.width - row.width) / 2   // center each row
+            for i in row.indices {
+                let size = subviews[i].sizeThatFits(.unspecified)
+                subviews[i].place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + rowSpacing
+        }
+    }
+
+    private struct Row { var indices: [Int] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
+
+    private func rows(maxWidth: CGFloat, subviews: Subviews) -> [Row] {
+        var rows: [Row] = []
+        var row = Row()
+        for i in subviews.indices {
+            let size = subviews[i].sizeThatFits(.unspecified)
+            let projected = row.indices.isEmpty ? size.width : row.width + spacing + size.width
+            if !row.indices.isEmpty && projected > maxWidth {
+                rows.append(row)
+                row = Row(indices: [i], width: size.width, height: size.height)
+            } else {
+                row.indices.append(i)
+                row.width = projected
+                row.height = max(row.height, size.height)
+            }
+        }
+        if !row.indices.isEmpty { rows.append(row) }
+        return rows
     }
 }
 
@@ -810,11 +319,16 @@ public struct DoneView: View {
     let intent: String
     let detours: Int
     let reclaimedHours: Int
+    let keptCount: Int
+    var onReviewKept: () -> Void
     var onContinue: () -> Void
 
-    public init(minutes: Int, intent: String, detours: Int, reclaimedHours: Int, onContinue: @escaping () -> Void) {
+    public init(minutes: Int, intent: String, detours: Int, reclaimedHours: Int,
+                keptCount: Int = 0, onReviewKept: @escaping () -> Void = {},
+                onContinue: @escaping () -> Void) {
         self.minutes = minutes; self.intent = intent; self.detours = detours
-        self.reclaimedHours = reclaimedHours; self.onContinue = onContinue
+        self.reclaimedHours = reclaimedHours; self.keptCount = keptCount
+        self.onReviewKept = onReviewKept; self.onContinue = onContinue
     }
 
     public var body: some View {
@@ -833,6 +347,19 @@ public struct DoneView: View {
                 .font(Theme.rounded(12.5, .semibold)).foregroundStyle(Theme.muted)
                 .multilineTextAlignment(.center)
                 .padding(.top, 2)
+
+            // Session-end resurface seam (MCP-GATE Phase 2) — show, don't tell: the
+            // count IS the message; "look at them" is the agency, never "we saved these".
+            if keptCount > 0 {
+                Button(action: onReviewKept) {
+                    HStack(spacing: 6) {
+                        Text("\(keptCount) \(keptCount == 1 ? "idea" : "ideas") you kept")
+                            .font(Theme.rounded(13, .semibold)).foregroundStyle(Theme.ink2)
+                        Text("look at them →").font(Theme.rounded(13, .semibold)).foregroundStyle(Theme.accent)
+                    }
+                }
+                .buttonStyle(.plain).handCursor().padding(.top, 8)
+            }
 
             HStack(spacing: 10) {
                 Button("done", action: onContinue).buttonStyle(GhostButtonStyle())
@@ -875,8 +402,21 @@ public struct BreakView: View {
 
 public struct MenuPanel: View {
     @ObservedObject var vm: SessionViewModel
-    var onOpen: () -> Void
-    public init(vm: SessionViewModel, onOpen: @escaping () -> Void) { self.vm = vm; self.onOpen = onOpen }
+    @Environment(\.openWindow) private var openWindow
+    var onQuit: () -> Void
+    public init(vm: SessionViewModel, onQuit: @escaping () -> Void) { self.vm = vm; self.onQuit = onQuit }
+
+    @State private var confirmStop = false
+
+    /// Bring the main window back (we may be a hidden accessory after ⌘Q — ADR-0019) and focus it.
+    /// openWindow recreates it if it was closed; makeKeyAndOrderFront re-shows an ordered-out one —
+    /// together they cover both the ⌘Q-hidden and red-button-closed cases.
+    private func reveal() {
+        NSApp.setActivationPolicy(.regular)
+        openWindow(id: IntentfulWindow.main)
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.windows.first { $0.canBecomeMain && !($0 is NSPanel) }?.makeKeyAndOrderFront(nil)
+    }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -897,8 +437,15 @@ public struct MenuPanel: View {
                     } else {
                         Button("take 15") { vm.takeBreak() }
                     }
+                    Button("stop") { confirmStop = true }
                 }
                 .padding(.top, 2)
+                .confirmationDialog("stop this session?", isPresented: $confirmStop, titleVisibility: .visible) {
+                    Button("stop session", role: .destructive) { vm.cancel() }
+                    Button("keep going", role: .cancel) {}
+                } message: {
+                    Text("this one won't be saved.")
+                }
             case .onBreak:
                 Text("on a break 🎟️").font(Theme.rounded(16, .bold))
                 Text(vm.breakRemainingLabel).font(Theme.rounded(13, .regular)).foregroundStyle(.secondary)
@@ -906,17 +453,51 @@ public struct MenuPanel: View {
             case .idle:
                 Text("no intent yet").font(Theme.rounded(16, .bold))
                 Text("name what you're here to do").font(Theme.rounded(12, .regular)).foregroundStyle(.secondary)
-                Button("open intentful", action: onOpen).padding(.top, 2)
+                Button("open intentful", action: reveal).padding(.top, 2)
             }
 
             Divider()
-            Button("⚙ settings") { vm.showingSettings = true; onOpen() }
+            Button("⚙ settings") { vm.showingSettings = true; reveal() }
                 .font(Theme.rounded(12, .regular))
-            Button("🛠 capability debug") { vm.showingDebug = true; onOpen() }
+            Button("🛠 capability debug") { vm.showingDebug = true; reveal() }
+                .font(Theme.rounded(12, .regular))
+            Divider()
+            // ⌘Q now just hides us (menu bar + notch stay alive, ADR-0019); this is the real exit.
+            Button("quit intentful") { onQuit() }
                 .font(Theme.rounded(12, .regular))
         }
         .padding(16)
         .frame(width: 280, alignment: .leading)
+    }
+}
+
+/// The id of intentful's single main window, shared by the `Window` scene and the menu-bar /
+/// island reveal paths (ADR-0019 menu-bar-resident lifecycle).
+public enum IntentfulWindow {
+    public static let main = "main"
+}
+
+public extension Notification.Name {
+    /// Posted by an AppKit reveal (e.g. the island tap) when the main window was closed and no
+    /// SwiftUI scene is mounted to host `openWindow`. `RevealReceiver` (always mounted in the
+    /// menu-bar label) catches it and re-opens the window. (ADR-0019.)
+    static let intentfulReveal = Notification.Name("intentful.reveal")
+}
+
+/// Invisible bridge that lets a non-SwiftUI caller summon the main window. It lives in the
+/// always-mounted menu-bar label, so it works even when no window exists (after a ⌘Q-hide or a
+/// red-button close): it listens for `.intentfulReveal` → restores the regular policy + opens the
+/// window. (ADR-0019 menu-bar-resident lifecycle.)
+public struct RevealReceiver: View {
+    @Environment(\.openWindow) private var openWindow
+    public init() {}
+    public var body: some View {
+        Color.clear.frame(width: 0, height: 0)
+            .onReceive(NotificationCenter.default.publisher(for: .intentfulReveal)) { _ in
+                NSApp.setActivationPolicy(.regular)
+                openWindow(id: IntentfulWindow.main)
+                NSApp.activate(ignoringOtherApps: true)
+            }
     }
 }
 
@@ -934,9 +515,14 @@ public struct RootView: View {
                 DebugView(vm: vm)
             } else if vm.showingClear {
                 ClearSpaceView(vm: vm)
+            } else if vm.showingKeptReview {
+                // Checked before `justFinished` so the review (opened from the done screen)
+                // shows over it; dismissing it falls back to the done screen.
+                KeptReviewView(vm: vm)
             } else if let done = vm.justFinished {
                 DoneView(minutes: done.focusedMinutes, intent: done.intentSummary,
                          detours: done.detours, reclaimedHours: vm.consistency.reclaimedThisWeekMinutes / 60,
+                         keptCount: vm.lastSessionKeptCount, onReviewKept: vm.reviewKept,
                          onContinue: vm.dismissDone)
             } else {
                 switch vm.phase {
@@ -953,9 +539,11 @@ public struct RootView: View {
                               totalMin: vm.totalMinutes,
                               expired: vm.phase == .expired,
                               openFreely: vm.openFreely,
+                              safelist: vm.safelist,
                               candidateApps: vm.installedApps,
                               candidateSites: vm.commonSites,
                               onDone: vm.done, onBreak: vm.takeBreak, onExtend: vm.extend,
+                              onCancel: vm.cancel,
                               onAllow: { vm.allow($0, remember: $1) },
                               onDisallow: { vm.disallow($0) },
                               onOpen: { vm.open($0) })

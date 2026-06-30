@@ -1,0 +1,34 @@
+[
+  { "id": "D-01", "utterance": "write the Q3 memo for 45 min", "tags": ["kind:deepWork","dur:explicit-min","verb:write","entity:named-doc","noise:clean"], "note": "the canonical clean case" },
+  { "id": "D-02", "utterance": "knock out the auth refactor, no slack", "tags": ["kind:deepWork","verb:build","excl:present","noise:clean"], "note": "exclusion: slack is one app inside comms — see granularity question" },
+  { "id": "D-03", "utterance": "deep work on the parser for an hour", "tags": ["kind:deepWork","dur:explicit-hour","verb:build"], "note": "" },
+  { "id": "D-04", "utterance": "design the onboarding screens in figma", "tags": ["kind:deepWork","verb:build","tool:obvious"], "note": "RESOLVER: design→Figma if installed" },
+
+  { "id": "C-01", "utterance": "reply to emails for half an hour", "tags": ["kind:communication","dur:colloquial","verb:communicate"], "note": "colloquial duration → expect ~30" },
+  { "id": "C-02", "utterance": "catch up on slack and dms", "tags": ["kind:communication","verb:communicate","dur:none"], "note": "" },
+  { "id": "C-03", "utterance": "clear my inbox real quick", "tags": ["kind:communication","verb:communicate","dur:fuzzy"], "note": "fuzzy duration — what does the model do with 'real quick'?" },
+
+  { "id": "L-01", "utterance": "research swiftui layout systems", "tags": ["kind:learning","verb:research","dur:none"], "note": "" },
+  { "id": "L-02", "utterance": "read the docs for foundation models", "tags": ["kind:learning","verb:research","kind:ambiguous"], "note": "learning vs deepWork — likely confusion point" },
+  { "id": "L-03", "utterance": "study for the exam, two hours, block youtube", "tags": ["kind:learning","dur:explicit-hour","excl:present"], "note": "" },
+
+  { "id": "A-01", "utterance": "do my expenses", "tags": ["kind:admin","verb:organize","dur:none"], "note": "" },
+  { "id": "A-02", "utterance": "pay the invoices and sort the tax folder", "tags": ["kind:admin","verb:organize"], "note": "" },
+  { "id": "A-03", "utterance": "plan next week in the calendar for 20 minutes", "tags": ["kind:admin","dur:explicit-min","verb:organize","tool:obvious"], "note": "" },
+
+  { "id": "F-01", "utterance": "doomscroll but cap me at 20 min", "tags": ["kind:freePlay","dur:capped","verb:consume"], "note": "capped duration → expect 20" },
+  { "id": "F-02", "utterance": "watch a movie tonight", "tags": ["kind:freePlay","verb:consume","dur:none"], "note": "" },
+  { "id": "F-03", "utterance": "just chill for a bit", "tags": ["kind:freePlay","verb:relax","dur:fuzzy"], "note": "" },
+
+  { "id": "G-01", "utterance": "check the weather", "tags": ["kind:ambiguous","verb:check","dur:none","tool:obvious"], "note": "GLANCE not a session — the app's default placeholder. Which kind even fits?" },
+  { "id": "G-02", "utterance": "look up a word", "tags": ["kind:ambiguous","verb:check","dur:none"], "note": "glance" },
+  { "id": "G-03", "utterance": "what's on my calendar today", "tags": ["kind:ambiguous","verb:check","tool:obvious"], "note": "glance vs admin" },
+
+  { "id": "X-01", "utterance": "work on intentful for 45 minutes", "context": null, "pair": "intentful-45", "tags": ["entity:personal-project","dur:explicit-min","ctx:none","tool:personal"], "note": "no context — can the model even guess the kind?" },
+  { "id": "X-02", "utterance": "work on intentful for 45 minutes", "context": "the user's projects: intentful = a native macOS SwiftUI app they build in Xcode and Terminal, testing in Safari.", "pair": "intentful-45", "tags": ["entity:personal-project","dur:explicit-min","ctx:injected","tool:personal"], "note": "same prompt, with memory — does the read change?" },
+
+  { "id": "N-01", "utterance": "wirte teh q3 memo for 45 mins", "tags": ["kind:deepWork","noise:typo","dur:explicit-min"], "note": "typos — robustness" },
+  { "id": "N-02", "utterance": "i want to like work on some emails or whatever for maybe like thirty minutes ish", "tags": ["kind:communication","noise:dictation","noise:verbose","dur:colloquial"], "note": "dictation garble + verbose" },
+  { "id": "N-03", "utterance": "memo. 45.", "tags": ["kind:deepWork","noise:terse","dur:explicit-min"], "note": "extreme terseness" },
+  { "id": "N-04", "utterance": "i make focus app, 1 hour, no instagram please", "tags": ["kind:deepWork","noise:esl","dur:explicit-hour","excl:present"], "note": "ESL phrasing + exclusion" }
+]

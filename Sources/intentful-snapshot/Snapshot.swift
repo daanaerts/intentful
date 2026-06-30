@@ -15,60 +15,21 @@ struct Snapshot {
         let outDir = URL(fileURLWithPath: dirArg, isDirectory: true)
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
 
+        // Home — the command field (ADR-0016). Empty: just the field + corners.
         render(GateView(vm: SessionViewModel(engine: SessionEngine())), name: "1-gate", in: outDir)
+
+        // Type → the session assembles itself under the field; ↵ starts. No shelf.
+        // refreshInline() paints the rules+learned lane synchronously (no LLM wait).
         let typed = SessionViewModel(engine: SessionEngine())
         typed.draft = "write the Q3 memo for 45 min"
+        typed.refreshInline()
         render(GateView(vm: typed), name: "1b-gate-typed", in: outDir)
 
-        // The inline shaped lane (AI-SHAPING S1): type → the lane is shaped under the
-        // input, "start" is the hero, no Screen-B detour. refreshInline() paints the
-        // rules+learned lane synchronously.
-        let inline = SessionViewModel(engine: SessionEngine())
-        inline.draft = "write the Q3 memo for 45 min"
-        inline.refreshInline()
-        render(HomeContent(vm: inline).background(Theme.bg), name: "1e-inline-shape", in: outDir)
-
-        // Gate with real session history → the "pick up where you left off" recents.
-        let history = PersistedState(log: [
-            CompletedSession(endedAt: Date().addingTimeInterval(-7200), focusedMinutes: 20,
-                             intentSummary: "review the pricing doc", detours: 0),
-            CompletedSession(endedAt: Date().addingTimeInterval(-3600), focusedMinutes: 30,
-                             intentSummary: "reply to investor emails", detours: 1),
-            CompletedSession(endedAt: Date(), focusedMinutes: 45,
-                             intentSummary: "write the Q3 memo", detours: 0),
-        ])
-        render(GateView(vm: SessionViewModel(engine: SessionEngine(persisted: history))),
-               name: "1c-gate-history", in: outDir)
-
-        // The cultivated home shelf: favourites (banked credit) + recents, one language.
-        let homeState = PersistedState(
-            settings: Settings(favourites: [
-                Favourite(glyph: "📥", name: "catch up on inbox",
-                          targets: [.app(bundleID: "com.apple.mail", name: "Mail"),
-                                    .app(bundleID: "com.apple.iCal", name: "Calendar")]),
-                Favourite(glyph: "🎯", name: "deep work",
-                          targets: [.app(bundleID: "com.apple.dt.Xcode", name: "Xcode"),
-                                    .app(bundleID: "com.apple.Notes", name: "Notes"),
-                                    .app(bundleID: "com.apple.Safari", name: "Safari")]),
-                Favourite(glyph: "🎨", name: "design pass",
-                          targets: [.app(bundleID: "com.apple.Preview", name: "Preview"),
-                                    Target(type: .site, name: "figma.com")]),
-            ]),
-            log: [
-                CompletedSession(endedAt: Date().addingTimeInterval(-50000), focusedMinutes: 24,
-                                 intentSummary: "review the pricing doc", detours: 0,
-                                 targets: [.app(bundleID: "com.apple.Numbers", name: "Numbers"),
-                                           .app(bundleID: "com.apple.Preview", name: "Preview")]),
-                CompletedSession(endedAt: Date().addingTimeInterval(-90000), focusedMinutes: 15,
-                                 intentSummary: "reply to slack threads", detours: 0,
-                                 targets: [.app(bundleID: "com.tinyspeck.slackmacgap", name: "Slack")]),
-                CompletedSession(endedAt: Date().addingTimeInterval(-1200), focusedMinutes: 6,
-                                 intentSummary: "catch up on inbox", detours: 0),
-                CompletedSession(endedAt: Date().addingTimeInterval(-600), focusedMinutes: 32,
-                                 intentSummary: "deep work", detours: 0),
-            ])
-        render(HomeContent(vm: SessionViewModel(engine: SessionEngine(persisted: homeState))).background(Theme.bg),
-               name: "1d-home", in: outDir, height: 980)
+        // A coding intent → multiple app tiles + a site + the accent duration chip.
+        let coding = SessionViewModel(engine: SessionEngine())
+        coding.draft = "ship the onboarding fix"
+        coding.refreshInline()
+        render(GateView(vm: coding), name: "1d-home", in: outDir)
 
         // Debug screen rows (the capability bench). ImageRenderer can't draw the
         // live ScrollView, so we render the shared rows directly with sample apps.
@@ -79,11 +40,11 @@ struct Snapshot {
             RunningAppInfo(id: 4, name: "intentful", bundleID: "com.intentful.app", isSelf: true),
         ]
         render(VStack(spacing: 8) {
-            Text("🛠 capability debug").font(Theme.rounded(24, .bold)).foregroundStyle(Theme.text)
+            Text("🛠 capability debug").font(Theme.rounded(24, .bold)).foregroundStyle(Theme.ink)
             Text("4 apps open · graceful quit only, never a force-quit")
                 .font(Theme.rounded(13)).foregroundStyle(Theme.muted).padding(.bottom, 8)
             ForEach(debugApps) { RunningAppRow(app: $0) {} }
-        }.padding(28).frame(width: 620).background(Theme.bg), name: "9-debug", in: outDir, height: 460)
+        }.padding(28).frame(width: 620).background(Theme.paper), name: "9-debug", in: outDir, height: 460)
 
         // Dev enforcement guard panel (armed list + shadow log), seeded with sample shadow events.
         let guardVM = SessionViewModel(engine: SessionEngine())
@@ -92,16 +53,24 @@ struct Snapshot {
             ShadowEvent(id: "com.tinyspeck.slackmacgap", name: "Slack", kind: "pause", isSite: false, count: 9, lastSeen: Date().addingTimeInterval(-48)),
             ShadowEvent(id: "com.spotify.client", name: "Spotify", kind: "block", isSite: false, count: 2, lastSeen: Date().addingTimeInterval(-210)),
         ])
-        render(DevGuardView(vm: guardVM).padding(20).frame(width: 640).background(Theme.bg),
+        render(DevGuardView(vm: guardVM).padding(20).frame(width: 640).background(Theme.paper),
                name: "9b-devguard", in: outDir, height: 880)
 
         let shapeVM = SessionViewModel(engine: SessionEngine())
         shapeVM.draft = "write the Q3 memo"
         shapeVM.shapePreview("write the Q3 memo for 45 min")
-        render(ShapingContent(vm: shapeVM).background(Theme.bg), name: "0-shaping", in: outDir, height: 1060)
+        render(ShapingContent(vm: shapeVM).background(Theme.paper), name: "0-shaping", in: outDir, height: 1060)
 
-        // New: settings screen (split content so ImageRenderer can draw it).
-        render(SettingsContent(vm: SessionViewModel(engine: SessionEngine())).background(Theme.bg),
+        // New: settings screen (split content so ImageRenderer can draw it). Seed a couple
+        // learned picks + a block-list entry so the "memory" + block sections render populated.
+        let settingsEngine = SessionEngine()
+        settingsEngine.setLearned(key: "deepWork", allow: [Target(type: .site, name: "figma.com"),
+                                                            Target.app(bundleID: "com.apple.dt.Xcode", name: "Xcode")], block: [])
+        settingsEngine.setLearned(key: "communication", allow: [Target.app(bundleID: "com.tinyspeck.slackmacgap", name: "Slack")], block: [])
+        settingsEngine.settings.kryptonite = [Target(type: .site, name: "x.com"),
+                                              Target(type: .site, name: "youtube.com"),
+                                              Target(type: .site, name: "reddit.com")]
+        render(SettingsContent(vm: SessionViewModel(engine: settingsEngine)).background(Theme.paper),
                name: "A-settings", in: outDir, height: 1500)
 
         // New: the standing-rules add-picker (rabbit-hole tier), reusing the shaping grid.
@@ -118,19 +87,34 @@ struct Snapshot {
         ])
         render(ClearSpaceView(vm: clearVM), name: "B-clear", in: outDir, height: 720)
 
+        // Clear-space close lifecycle: one row mid-close (spinner), one stuck open (it put up a
+        // save dialog) with the calm accent border + "try again" — we never assume it closed.
+        let clearLifecycle = SessionViewModel(engine: SessionEngine())
+        clearLifecycle.previewSeedClear([
+            RunningAppInfo(id: 1, name: "Preview", bundleID: "com.apple.Preview", isSelf: false),
+            RunningAppInfo(id: 2, name: "Pages", bundleID: "com.apple.iWork.Pages", isSelf: false),
+            RunningAppInfo(id: 3, name: "Discord", bundleID: "com.hnc.Discord", isSelf: false),
+        ], stuck: [1], closing: [2])
+        render(ClearSpaceView(vm: clearLifecycle), name: "B2-clear-stuck", in: outDir, height: 700)
+
         // Shaping with a browser in the lane → the websites "Just these / open web" section shows.
         let webVM = SessionViewModel(engine: SessionEngine())
         webVM.draft = "read the Swift concurrency docs"
         webVM.shapePreview("read the Swift concurrency docs")
-        render(ShapingContent(vm: webVM).background(Theme.bg), name: "0b-shaping-web", in: outDir, height: 1140)
+        render(ShapingContent(vm: webVM).background(Theme.paper), name: "0b-shaping-web", in: outDir, height: 1140)
+        let safelist: [Target] = [
+            Target(type: .app, name: "1Password"),
+            Target(type: .app, name: "Messages"),
+        ]
         let lane: [Target] = [
             Target.app(bundleID: "com.apple.dt.Xcode", name: "Xcode"),
             Target.app(bundleID: "notion.id", name: "Notion"),
             Target(type: .site, name: "github.com"),
             Target(type: .site, name: "docs.google.com"),
-        ]
+        ] + safelist   // always-allowed apps ride along but should be hidden from the tray
         render(FocusView(intent: "write the Q3 memo", elapsedMin: 12, totalMin: 45, expired: false,
-                         openFreely: lane, onDone: {}, onBreak: {}, onExtend: {}), name: "2-focus", in: outDir)
+                         openFreely: lane, safelist: safelist,
+                         onDone: {}, onBreak: {}, onExtend: {}), name: "2-focus", in: outDir)
         render(FocusView(intent: "write the Q3 memo", elapsedMin: 45, totalMin: 45, expired: true,
                          onDone: {}, onBreak: {}, onExtend: {}), name: "3-expired", in: outDir)
 
@@ -143,8 +127,28 @@ struct Snapshot {
         render(FocusView(intent: "write the Q3 memo", elapsedMin: 12, totalMin: 45, expired: false,
                          openFreely: nameOnlyLane, onDone: {}, onBreak: {}, onExtend: {}), name: "2b-focus-nameonly", in: outDir)
         render(DoneView(minutes: 47, intent: "write the Q3 memo", detours: 0, reclaimedHours: 9,
-                        onContinue: {}), name: "4-done", in: outDir)
+                        keptCount: 2, onReviewKept: {}, onContinue: {}), name: "4-done", in: outDir)
         render(BreakView(remaining: "14:32", onBack: {}), name: "5-break", in: outDir)
+
+        // Kept-ideas review (MCP-GATE Phase 2) — the resurface/triage seam, paper register.
+        // Compose KeptRows directly (like the debug screen) so ImageRenderer draws them.
+        let keptEngine = SessionEngine()
+        keptEngine.setIntent("ship v1 to 3 people")
+        let sampleKept = [
+            keptEngine.keep(summary: "survey how people work with AI",
+                            capturedPrompt: "build a tally form to ask makers how they use AI day to day, where it helps and where it gets in the way…",
+                            source: .spawnFork),
+            keptEngine.keep(summary: "rework the onboarding copy", source: .spawnFork),
+            keptEngine.keep(summary: "try a dark-mode pass on the island", source: .claudeInitiated),
+        ]
+        render(VStack(spacing: 14) {
+            VStack(spacing: 6) {
+                Text("what you kept").font(Theme.rounded(24, .semibold)).foregroundStyle(Theme.ink)
+                Text("give each one a home, or let it go.")
+                    .font(Theme.rounded(14, .medium)).foregroundStyle(Theme.muted)
+            }
+            ForEach(sampleKept) { KeptRow(idea: $0, onDo: {}, onSchedule: {}, onLetGo: {}, onFocus: {}) }
+        }.padding(28).frame(width: 720).background(Theme.paper), name: "C-kept-review", in: outDir, height: 760)
 
         // A faux desktop the ambient surfaces float over — so the native
         // material/alert register is judged in context, not on a flat card.
@@ -212,15 +216,38 @@ struct Snapshot {
                            minutesLeft: "29m left", time: "25m", clamped: true, notchSize: notch)
             }.frame(maxWidth: .infinity, alignment: .top)
         }, name: "6c-island-hover", in: outDir, height: 280)
+        // Gray one-breath (ADR-0017): LARGE — the intent is the anchor; the question names the
+        // app and stays quiet; the escape is the hero; "open anyway" breathes, disabled.
         render(ZStack { desktop()
             ZStack(alignment: .top) {
                 Rectangle().fill(.black).frame(width: 200, height: 38)
                 IslandView(mode: .blocking, intent: "write the Q3 memo", progress: 0.36,
                            minutesLeft: "29m left", time: "25m", appTarget: steam,
-                           lead: "steam can wait", guide: "it'll keep till you're done — you're 16 min in",
+                           lead: "steam", guide: "is steam part of this?",
+                           isWall: false, breathSeconds: 8, offerSetAside: true,
                            clamped: true, notchSize: notch)
             }.frame(maxWidth: .infinity, alignment: .top)
-        }, name: "6d-island-block", in: outDir, height: 320)
+        }, name: "6d-island-breath", in: outDir, height: 440)
+        // The wall (ADR-0017): a block-list target — no open button, only the way back.
+        render(ZStack { desktop()
+            ZStack(alignment: .top) {
+                Rectangle().fill(.black).frame(width: 200, height: 38)
+                IslandView(mode: .blocking, intent: "write the Q3 memo", progress: 0.36,
+                           minutesLeft: "29m left", time: "25m", appTarget: steam,
+                           lead: "steam", guide: "you asked to keep this shut",
+                           isWall: true, clamped: true, notchSize: notch)
+            }.frame(maxWidth: .infinity, alignment: .top)
+        }, name: "6d-island-wall", in: outDir, height: 300)
+        // The spawn fork (MCP-GATE Phase 1): a new thread wants to spawn mid-session →
+        // "now, or later?". now = zero penalty (ignoring auto-dismisses == now); later keeps it.
+        render(ZStack { desktop()
+            ZStack(alignment: .top) {
+                Rectangle().fill(.black).frame(width: 200, height: 38)
+                IslandView(mode: .fork, intent: "ship v1 to 3 people", progress: 0.36,
+                           minutesLeft: "29m left", time: "25m", clamped: true, notchSize: notch,
+                           taskSummary: "build a Tally survey of how people use AI", keptCount: 1)
+            }.frame(maxWidth: .infinity, alignment: .top)
+        }, name: "6f-island-fork", in: outDir, height: 380)
         // Dormant island (no session) — empty grey ring · "off" · pinned to the notch.
         render(ZStack { desktop()
             ZStack(alignment: .top) {
@@ -238,7 +265,25 @@ struct Snapshot {
             }.frame(maxWidth: .infinity, alignment: .top)
         }, name: "6e2-island-idle-hover", in: outDir, height: 240)
 
+        // The app icon (brand mark) at full 1024 — copied into Resources + rebuilt
+        // into the .icns/.appiconset by the icon pipeline.
+        renderIcon(AppIconArt(size: 1024), name: "appicon-1024", in: outDir, px: 1024)
+
         print("wrote shots to \(outDir.path)")
+    }
+
+    /// Render a view at an exact pixel size (scale 1) — for the app-icon master.
+    static func renderIcon(_ view: some View, name: String, in dir: URL, px: CGFloat) {
+        let renderer = ImageRenderer(content: view.frame(width: px, height: px))
+        renderer.scale = 1
+        guard let image = renderer.nsImage,
+              let tiff = image.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else {
+            print("⚠️ failed to render \(name)")
+            return
+        }
+        try? png.write(to: dir.appendingPathComponent("\(name).png"))
     }
 
     static func render(_ view: some View, name: String, in dir: URL, width: CGFloat = 940, height: CGFloat = 680) {

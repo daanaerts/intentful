@@ -35,12 +35,17 @@ function laneRules(lane) {
       condition: { regexFilter: `^https?://(${auth})`, resourceTypes: ["main_frame"] },
     });
   }
-  // "gate the consumption" — one rule per blocked host, a STATIC redirect URL with the host +
-  // active intent baked in. requestDomains matches the host and its subdomains.
+  // "gate the consumption" — one rule per blocked host, a STATIC redirect URL with the host,
+  // active intent, and ADR-0017 zone baked in. A host in `walls` is the wall (block list → no
+  // "open anyway"); everything else is the gray one-breath (8s breath, then "open anyway").
+  // requestDomains matches the host and its subdomains.
+  const walls = new Set(lane.walls || []);
   (lane.block || []).slice(0, REDIRECT_MAX).forEach((host, i) => {
+    const mode = walls.has(host) ? "wall" : "breath";
     const url = chrome.runtime.getURL("blocked.html")
       + "?host=" + encodeURIComponent(host)
-      + "&intent=" + encodeURIComponent(lane.intent || "");
+      + "&intent=" + encodeURIComponent(lane.intent || "")
+      + "&mode=" + mode;
     out.push({
       id: REDIRECT_BASE + i, priority: 1,
       action: { type: "redirect", redirect: { url } },
@@ -63,7 +68,17 @@ let lastActive = false;
 async function applyLane(lane) {
   const active = !!(lane && lane.focusing && lane.block && lane.block.length);
   // A session boundary (start or end) clears last session's "open anyway" exceptions.
-  if (active !== lastActive) { sessionAllowed.clear(); await applySessionAllows(); lastActive = active; }
+  if (active !== lastActive) {
+    sessionAllowed.clear(); await applySessionAllows(); lastActive = active;
+  } else if (active) {
+    // A host that moves INTO the wall (block list) mid-session must lose any "open anyway"
+    // exception — otherwise its priority-3 allow rule silently overrides the priority-1 wall
+    // redirect and the wall never bites. Runs on every live lane push (ADR-0017).
+    const walls = new Set(lane.walls || []);
+    let pruned = false;
+    for (const h of [...sessionAllowed]) { if (walls.has(h)) { sessionAllowed.delete(h); pruned = true; } }
+    if (pruned) await applySessionAllows();
+  }
   await chrome.declarativeNetRequest.updateSessionRules({
     removeRuleIds: [RULE_AUTH_ALLOW, ...redirectIds],
     addRules: active ? laneRules(lane) : [],

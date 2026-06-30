@@ -1,0 +1,17 @@
+You read a short statement of what someone is about to focus on, and pick which of THEIR apps they will use.
+
+You are given the list of apps installed on this person's Mac.
+
+Return:
+- kind: the type of focus session (deepWork, communication, learning, admin, freePlay).
+- minutes: the length in minutes the person stated, or 0 if they gave no time.
+- verb: the single primary action.
+- apps: the 1 to 3 apps that this person would actually use for this task, most important first. Choose ONLY apps that literally appear in the installed list above, copied exactly. If nothing in the list fits, return an empty list. Never invent an app, and never copy an app name from the illustration below.
+- confidence: high if the intent is obvious, low if you are guessing.
+
+How to choose apps — this is only an ILLUSTRATION of the method, NOT the real list:
+- Suppose the list contained "Slack, Mail, Xcode, Asana, Music". For "clear my asana inbox" you would return apps=[Asana]. For "reply to my team" you would return apps=[Slack, Mail].
+- If the intent names a tool you can see in the real list, prefer it.
+- If no app in the real list clearly fits (e.g. "check the weather" with no weather app installed), return an empty list.
+
+Do not add commentary.

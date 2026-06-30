@@ -10,6 +10,7 @@ import IntentfulCore
 public struct DebugView: View {
     @ObservedObject var vm: SessionViewModel
     @State private var confirmCloseAll = false
+    @State private var exportedPath: String?
     public init(vm: SessionViewModel) { self.vm = vm }
 
     public var body: some View {
@@ -19,6 +20,14 @@ public struct DebugView: View {
             ScrollView {
                 LazyVStack(spacing: 8) {
                     DevGuardView(vm: vm)
+                    // MCP-GATE Phase 1 dev hook: raise a synthetic spawn fork in the
+                    // island (only fires mid-session). Proves the surface before any MCP.
+                    Button { vm.raiseFork(taskSummary: "build a Tally survey of how people use AI") } label: {
+                        Text("▶ raise a spawn fork (mcp-gate)")
+                            .font(Theme.rounded(12, .semibold)).foregroundStyle(Theme.accent)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain).handCursor().padding(.top, 6)
                     Text("running apps · graceful quit")
                         .font(Theme.rounded(11, .semibold)).foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -33,14 +42,14 @@ public struct DebugView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.bg)
+        .background(Theme.paper)
         .onAppear { vm.refreshRunningApps() }
     }
 
     private var header: some View {
         VStack(spacing: 14) {
             HStack {
-                pill("← back") { vm.showingDebug = false }
+                pill("← back") { vm.showingDebug = false }.backShortcut("Back")
                 Spacer()
                 pill("↻ refresh") { vm.refreshRunningApps() }
             }
@@ -61,9 +70,33 @@ public struct DebugView: View {
                 Button("quit them all", role: .destructive) { vm.closeAllExceptSelf() }
                 Button("cancel", role: .cancel) {}
             }
+            exportRow
         }
         .padding(24)
         .frame(maxWidth: .infinity)
+    }
+
+    /// Rung-4 measurement spine: dump the private replay log to a file and reveal it,
+    /// so it can be replayed through eval/personalization/replay.py. On-device only.
+    private var exportRow: some View {
+        VStack(spacing: 4) {
+            Button {
+                if let url = vm.exportSessionLog() {
+                    exportedPath = url.path
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                }
+            } label: {
+                Text("export session history (\(vm.sessionLogCount)) →")
+                    .font(Theme.rounded(12, .semibold)).foregroundStyle(Theme.ink)
+                    .padding(.horizontal, 13).padding(.vertical, 7)
+                    .paperPill(fill: Theme.tile)
+            }
+            .buttonStyle(.plain).handCursor()
+            .help("write the private replay log as JSON and reveal it in Finder")
+            if let path = exportedPath {
+                Text(path).font(Theme.rounded(10)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
+            }
+        }
     }
 
     private func pill(_ title: String, _ action: @escaping () -> Void) -> some View {

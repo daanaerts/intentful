@@ -80,19 +80,19 @@ public struct Plan: Codable, Equatable, Sendable {
 /// (needs the login-item / OS tier) — the setting is stored, not acted on.
 public enum OperatingMode: String, Codable, Sendable, CaseIterable { case companion, gate }
 
-/// What happens when you reach off-lane. `friction` (the warm timed pause) is the
-/// wired behaviour; 🚧 `gentle` and `hard` are stored-but-not-yet-enforced.
+/// DEAD since ADR-0017 — access is now three deterministic zones (open · one-breath ·
+/// wall), not a user-tuned dial. Kept only so old saved settings tolerant-decode; never
+/// read by `decide()` or shown in the UI. Do not wire new behaviour to it.
 public enum EnforcementIntensity: String, Codable, Sendable, CaseIterable { case gentle, friction, hard }
 
 /// What to do with off-lane apps already open when a session starts.
 public enum ClearOnStart: String, Codable, Sendable, CaseIterable { case ask, suspend, quit, nothing }
 
 public struct Settings: Codable, Equatable, Sendable {
-    public var safelist: [Target]        // always allow — joins every session
-    public var kryptonite: [Target]      // always block — waits with a longer delay
-    public var suspendList: [Target]     // always suspend — hidden while you focus (reversible)
-    public var frictionDelay: TimeInterval
-    public var kryptoniteDelay: TimeInterval
+    public var safelist: [Target]        // "always allowed" — joins every session (ADR-0017 white)
+    public var kryptonite: [Target]      // the "block list" — the session-long wall (ADR-0017 black)
+    public var frictionDelay: TimeInterval   // the one-breath gray pause (ADR-0017): ~8s
+    public var kryptoniteDelay: TimeInterval // DEAD since ADR-0017 (set-aside is a wall, not a pause); kept for tolerant-decode
     public var defaultFreePlay: TimeInterval
     public var breakLength: TimeInterval
     public var taperSteps: [TimeInterval] // diminishing extensions, e.g. 5m, 2m, 1m
@@ -102,11 +102,11 @@ public struct Settings: Codable, Equatable, Sendable {
     public var operatingMode: OperatingMode
     public var enforcementIntensity: EnforcementIntensity
     public var clearOnStart: ClearOnStart
+    public var mcpPrivacy: MCPPrivacy    // how much the MCP tools may RETURN to Claude (MCP-GATE §5.1); default on-device-only
 
     public init(safelist: [Target] = Settings.defaultSafelist,
                 kryptonite: [Target] = [],
-                suspendList: [Target] = [],
-                frictionDelay: TimeInterval = 30,
+                frictionDelay: TimeInterval = 8,
                 kryptoniteDelay: TimeInterval = 90,
                 defaultFreePlay: TimeInterval = 15 * 60,
                 breakLength: TimeInterval = 15 * 60,
@@ -116,10 +116,10 @@ public struct Settings: Codable, Equatable, Sendable {
                 favourites: [Favourite] = [],
                 operatingMode: OperatingMode = .companion,
                 enforcementIntensity: EnforcementIntensity = .friction,
-                clearOnStart: ClearOnStart = .ask) {
+                clearOnStart: ClearOnStart = .ask,
+                mcpPrivacy: MCPPrivacy = .onDeviceOnly) {
         self.safelist = safelist
         self.kryptonite = kryptonite
-        self.suspendList = suspendList
         self.frictionDelay = frictionDelay
         self.kryptoniteDelay = kryptoniteDelay
         self.defaultFreePlay = defaultFreePlay
@@ -131,21 +131,23 @@ public struct Settings: Codable, Equatable, Sendable {
         self.operatingMode = operatingMode
         self.enforcementIntensity = enforcementIntensity
         self.clearOnStart = clearOnStart
+        self.mcpPrivacy = mcpPrivacy
     }
 
     // Tolerant decode: a missing field defaults instead of failing the load, so
     // these new sections never wipe a returning user's saved settings.
+    // `suspendList` (an old standing tier, removed in ADR-0017) is intentionally absent:
+    // any such key in an old state.json is simply ignored on decode — loss-resistant.
     private enum CodingKeys: String, CodingKey {
-        case safelist, kryptonite, suspendList, frictionDelay, kryptoniteDelay,
+        case safelist, kryptonite, frictionDelay, kryptoniteDelay,
              defaultFreePlay, breakLength, taperSteps, learned, appUsage, favourites,
-             operatingMode, enforcementIntensity, clearOnStart
+             operatingMode, enforcementIntensity, clearOnStart, mcpPrivacy
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         safelist = try c.decodeIfPresent([Target].self, forKey: .safelist) ?? Settings.defaultSafelist
         kryptonite = try c.decodeIfPresent([Target].self, forKey: .kryptonite) ?? []
-        suspendList = try c.decodeIfPresent([Target].self, forKey: .suspendList) ?? []
-        frictionDelay = try c.decodeIfPresent(TimeInterval.self, forKey: .frictionDelay) ?? 30
+        frictionDelay = try c.decodeIfPresent(TimeInterval.self, forKey: .frictionDelay) ?? 8
         kryptoniteDelay = try c.decodeIfPresent(TimeInterval.self, forKey: .kryptoniteDelay) ?? 90
         defaultFreePlay = try c.decodeIfPresent(TimeInterval.self, forKey: .defaultFreePlay) ?? 15 * 60
         breakLength = try c.decodeIfPresent(TimeInterval.self, forKey: .breakLength) ?? 15 * 60
@@ -156,6 +158,7 @@ public struct Settings: Codable, Equatable, Sendable {
         operatingMode = try c.decodeIfPresent(OperatingMode.self, forKey: .operatingMode) ?? .companion
         enforcementIntensity = try c.decodeIfPresent(EnforcementIntensity.self, forKey: .enforcementIntensity) ?? .friction
         clearOnStart = try c.decodeIfPresent(ClearOnStart.self, forKey: .clearOnStart) ?? .ask
+        mcpPrivacy = (try? c.decode(MCPPrivacy.self, forKey: .mcpPrivacy)) ?? .onDeviceOnly
     }
 
     public static let defaultSafelist: [Target] = [
@@ -299,9 +302,9 @@ public struct Consistency: Codable, Equatable, Sendable {
     }
 }
 
-/// What should happen when the user reaches for a target right now.
+/// What should happen when the user reaches for a target right now (ADR-0017).
 public enum AccessDecision: Equatable, Sendable {
     case open
-    case wait(TimeInterval)   // friction: a warm pause, then it opens on its own
-    case block                // "not this session": held until session end / 🎟️ ticket / panic
+    case wait(TimeInterval)   // gray one-breath: a short warm pause, then it opens on its own
+    case block                // the wall: "block list" / "not this session" — held until session end or ⌃⌥⌘-Esc (NOT the 🎟️ break)
 }
