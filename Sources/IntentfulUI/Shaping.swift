@@ -179,6 +179,7 @@ public struct ShapingContent: View {
                     .padding(.horizontal, 15).padding(.vertical, 8)
                     .overlay(Capsule().strokeBorder(Theme.line2,
                                                     style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                    .contentShape(Capsule())
             }
             .buttonStyle(.plain).handCursor()
         }

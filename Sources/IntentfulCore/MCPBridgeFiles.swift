@@ -143,6 +143,22 @@ public struct ParkInbox: Codable, Equatable, Sendable {
     }
 }
 
+/// hook → app. A new-thread "spawn" event from a Claude Code SessionStart hook
+/// (MCP-GATE Phase 4.5). Task-less — there's no prompt yet at session-open — so the app
+/// raises a quiet re-anchor nudge ("new thread · focusing on {intent}"), never a capture.
+/// `source` is the hook's startup/resume/clear (we skip compaction upstream).
+public struct SpawnEvent: Codable, Equatable, Sendable {
+    public static let schema = "intentful.spawn.v1"
+    public var schema: String
+    public var id: UUID
+    public var source: String   // "startup" / "resume" / "clear"
+    public var at: Double
+    public init(id: UUID = UUID(), source: String, at: Double) {
+        self.schema = SpawnEvent.schema
+        self.id = id; self.source = source; self.at = at
+    }
+}
+
 // MARK: - The flat-directory IPC helpers
 
 /// Pure, best-effort file I/O for the MCP IPC directory — a sibling of `LaneFile`.
@@ -163,12 +179,19 @@ public enum MCPFiles {
     public static let replyPrefix = "reply_"
     public static let sessionPrefix = "sess_"
     public static let parkPrefix = "park_"
+    public static let spawnPrefix = "spawn_"   // SessionStart-hook new-thread events (Phase 4.5)
 
     /// The single FLAT IPC directory: `~/Library/Application Support/intentful/mcp/`.
     /// `base` is injectable so a future (Phase-5) sandboxed relay can supply a
     /// real-home-derived root instead of the sandbox container's Application Support
     /// (MCP-GATE §5.2 / R6); the app passes nil and gets the standard path.
     public static func dir(base: URL? = nil) -> URL {
+        // INTENTFUL_MCP_DIR overrides the directory outright (the full mcp/ path) — used by
+        // the smoke test for hermetic runs, and available to a future sandboxed relay that
+        // must point at the real home rather than its container (MCP-GATE §5.2 / R6).
+        if base == nil, let p = ProcessInfo.processInfo.environment["INTENTFUL_MCP_DIR"], !p.isEmpty {
+            return URL(fileURLWithPath: p, isDirectory: true)
+        }
         let root = base ?? defaultRoot()
         return root.appendingPathComponent("mcp", isDirectory: true)
     }
@@ -220,6 +243,7 @@ public enum MCPFiles {
     public static func requestName(_ callId: String) -> String { requestPrefix + safe(callId) + ".json" }
     public static func replyName(_ callId: String) -> String { replyPrefix + safe(callId) + ".json" }
     public static func parkName(_ id: String) -> String { parkPrefix + safe(id) + ".json" }
+    public static func spawnName(_ id: String) -> String { spawnPrefix + safe(id) + ".json" }
     public static func sessionName(_ clientSessionId: String) -> String { sessionPrefix + safe(clientSessionId) + ".json" }
 
     /// Make an id a safe single path component. A `clientSessionId` carries path

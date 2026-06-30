@@ -39,7 +39,7 @@ The SwiftUI app must run from a real `.app` bundle, **not** `swift run` — its
 enforcement logic depends on `Bundle.main.bundleIdentifier` (the activation
 watcher's "don't gate my own window" filter and auto-close's "don't hide myself"
 guard both go nil without a bundle). `bundle-app.sh` packages the binary with an
-`Info.plist` (`com.intentful.app`) and ad-hoc signs it so TCC prompts stick
+`Info.plist` (`eu.intentful.app`) and ad-hoc signs it so TCC prompts stick
 across rebuilds.
 ```sh
 ./bundle-app.sh            # debug build → Intentful.app  (use `release` for a faster build)

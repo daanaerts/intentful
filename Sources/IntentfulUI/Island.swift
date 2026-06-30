@@ -37,15 +37,20 @@ public struct IslandFork: Identifiable {
     public let intent: String        // the active focus, for "focusing on {intent}"
     public let keptCount: Int        // already kept this session — the trust-by-return demonstration
     public let confirmed: Bool       // post-"later" acknowledgment ("kept · it comes back"), then collapse
+    public let reanchor: Bool        // SessionStart nudge (Phase 4.5): awareness only, no task/capture
     public let onNow: () -> Void     // proceed — zero penalty, the reactive default
     public let onLater: () -> Void   // keep it for later (→ engine.keep), stay put
     public init(taskSummary: String, intent: String, keptCount: Int, confirmed: Bool = false,
+                reanchor: Bool = false,
                 onNow: @escaping () -> Void = {}, onLater: @escaping () -> Void = {}) {
         self.taskSummary = taskSummary; self.intent = intent; self.keptCount = keptCount
-        self.confirmed = confirmed
+        self.confirmed = confirmed; self.reanchor = reanchor
         self.onNow = onNow; self.onLater = onLater
     }
 }
+
+// (The judgement a fork is about is tracked on the VM via `forkCallId`, not on the payload,
+//  so the now/later ground truth lands on the exact alignment-log entry — MCP-GATE M1.)
 
 // The morphing "island" — one Dynamic-Island-style surface that replaces both the
 // floating capsule and the block toast. It has three states that grow/shrink from a
@@ -88,6 +93,7 @@ public struct IslandView: View {
     let taskSummary: String       // the thing that wants to spawn (Claude-sent / app name)
     let keptCount: Int            // already kept this session — the trust-by-return demonstration
     let forkConfirmed: Bool       // post-"later" acknowledgment state
+    let forkReanchor: Bool        // SessionStart re-anchor nudge (awareness only, no capture)
     // actions
     var onPause: () -> Void
     var onCancel: () -> Void
@@ -107,6 +113,7 @@ public struct IslandView: View {
                 isWall: Bool = false, breathSeconds: Int = 8, offerSetAside: Bool = false,
                 clamped: Bool = false, notchSize: CGSize = .zero, active: Bool = true,
                 taskSummary: String = "", keptCount: Int = 0, forkConfirmed: Bool = false,
+                forkReanchor: Bool = false,
                 onPause: @escaping () -> Void = {}, onCancel: @escaping () -> Void = {},
                 onDone: @escaping () -> Void = {},
                 onOpen: @escaping () -> Void = {}, onSetAside: @escaping () -> Void = {},
@@ -118,6 +125,7 @@ public struct IslandView: View {
         self.isWall = isWall; self.breathSeconds = breathSeconds; self.offerSetAside = offerSetAside
         self.clamped = clamped; self.notchSize = notchSize; self.active = active
         self.taskSummary = taskSummary; self.keptCount = keptCount; self.forkConfirmed = forkConfirmed
+        self.forkReanchor = forkReanchor
         self.onPause = onPause; self.onCancel = onCancel; self.onDone = onDone
         self.onOpen = onOpen; self.onSetAside = onSetAside; self.onBack = onBack
         self.onOpenApp = onOpenApp
@@ -142,7 +150,7 @@ public struct IslandView: View {
         .onTapGesture { onOpenApp() }
     }
 
-    static let expandedWidth: CGFloat = 332
+    static let expandedWidth: CGFloat = 360
     static let breathWidth: CGFloat = 372   // the gray one-breath grows wider — the intent is the anchor
     /// The gray one-breath blocking surface is deliberately the largest state: a reach you didn't
     /// plan is where the intent should fill the view. The wall + the rest keep the compact width.
@@ -194,6 +202,7 @@ public struct IslandView: View {
                     .rotationEffect(.degrees(-90))
             }
         }
+        .padding(1)   // shrink the ring 2px while keeping it centered in the same slot
         .frame(width: size, height: size)
     }
 
@@ -206,7 +215,40 @@ public struct IslandView: View {
     // "now" is the zero-penalty default (ignoring auto-dismisses == now — brain_fry
     // design-impl 1: tax the reactive, never the intentional); "later" keeps the idea.
     @ViewBuilder private var forkExt: some View {
-        if forkConfirmed { forkConfirmExt } else { forkChoiceExt }
+        if forkConfirmed { forkConfirmExt }
+        else if forkReanchor { forkReanchorExt }
+        else { forkChoiceExt }
+    }
+
+    // The SessionStart re-anchor nudge (Phase 4.5): no task yet at session-open, so this
+    // is awareness only — name the focus, offer the calm way back. The escape is the hero
+    // (the science: the re-anchor does the work); ignoring it auto-dismisses (= carry on).
+    private var forkReanchorExt: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 6) {
+                Text("focusing on").font(Theme.ui(11, .semibold)).foregroundStyle(.white.opacity(0.45))
+                Text(intent).font(Theme.ui(11, .semibold)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                Spacer(minLength: 8)
+                if keptCount > 0 {
+                    Text("\(keptCount) kept").font(Theme.ui(10.5, .semibold)).foregroundStyle(.white.opacity(0.4))
+                }
+            }
+            Text("new thread.").font(Theme.ui(20, .bold)).foregroundStyle(.white)
+            Button(action: onLater) {   // ← back to {intent} — the re-anchor (dismisses the nudge)
+                Text(intent.isEmpty ? "← okay" : "← back to “\(intent)”")
+                    .font(Theme.ui(12.5, .semibold)).foregroundStyle(Theme.onAccentBright)
+                    .lineLimit(1).truncationMode(.tail)
+                    .padding(.horizontal, 14).frame(height: 32).frame(maxWidth: .infinity)
+                    .background(Theme.accentBright, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            Button(action: onNow) {     // carry on — this thread is on purpose
+                Text("carry on").font(Theme.ui(12)).foregroundStyle(.white.opacity(0.5))
+            }
+            .buttonStyle(.plain).frame(maxWidth: .infinity)
+        }
+        .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 15)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // The choice: now (zero-penalty default) or later (keep it).
@@ -266,7 +308,9 @@ public struct IslandView: View {
             VStack(spacing: 1) {
                 Text("focusing on").font(Theme.ui(11, .semibold)).foregroundStyle(.white.opacity(0.5))
                 Text(intent).font(Theme.ui(15.5, .bold)).foregroundStyle(.white)
-                    .lineLimit(1).truncationMode(.tail)
+                    .lineLimit(2).truncationMode(.tail)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             // Fixed slots (each ≈ its expanded width) so a button grows in place and
             // never reflows the centred row — applied OUTSIDE the button so its proven
@@ -328,7 +372,7 @@ public struct IslandView: View {
     // delay do the work, not the message), the escape is the filled hero, and "open anyway"
     // breathes-disabled for the breath, then enables.
     private var grayBreathBlock: some View {
-        VStack(alignment: .leading, spacing: 13) {
+        VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 11) {
                 AppIcon(target: appTarget)
                     .frame(width: 38, height: 38)
@@ -365,9 +409,9 @@ public struct IslandView: View {
     private var backHero: some View {
         Button(action: onBack) {
             Text(intent.isEmpty ? "← okay" : "← back to “\(intent)”")
-                .font(Theme.ui(12.5, .semibold)).foregroundStyle(Theme.onAccentBright)
+                .font(Theme.ui(12, .semibold)).foregroundStyle(Theme.onAccentBright)
                 .lineLimit(1).truncationMode(.tail)
-                .padding(.horizontal, 14).frame(height: 32).frame(maxWidth: .infinity)
+                .padding(.horizontal, 14).frame(height: 30).frame(maxWidth: .infinity)
                 .background(Theme.accentBright, in: Capsule())
         }
         .buttonStyle(.plain)
@@ -395,9 +439,9 @@ struct BreathOpenButton: View {
     var body: some View {
         Button(action: { if ready { action() } }) {
             Text(ready ? "open anyway" : "open anyway · \(remaining)s")
-                .font(Theme.ui(12.5, .semibold))
+                .font(Theme.ui(12, .semibold))
                 .foregroundStyle(.white.opacity(ready ? 0.9 : 0.4))
-                .padding(.horizontal, 14).frame(height: 30).frame(maxWidth: .infinity)
+                .padding(.horizontal, 14).frame(height: 28).frame(maxWidth: .infinity)
                 .background(.white.opacity(ready ? 0.14 : 0.06), in: Capsule())
                 .overlay(Capsule().stroke(.white.opacity(ready ? 0.18 : 0.10)))
                 .scaleEffect(breathing ? 1.025 : 0.985)
@@ -546,7 +590,13 @@ struct IslandHost: View {
             isWall: b?.isWall ?? false, breathSeconds: b?.breathSeconds ?? 8, offerSetAside: b?.offerSetAside ?? false,
             clamped: clamped, notchSize: notchSize, active: active,
             taskSummary: f?.taskSummary ?? "", keptCount: f?.keptCount ?? 0, forkConfirmed: f?.confirmed ?? false,
-            onPause: { vm.takeBreak() }, onCancel: { vm.cancel() }, onDone: { vm.done() },
+            forkReanchor: f?.reanchor ?? false,
+            // Finishing from the notch: record it, then bring the main window forward so
+            // the session-complete celebration (with its confetti) is actually seen —
+            // otherwise the burst plays on a backgrounded window and is gone by the time
+            // the user looks. (The main-window "i'm done" is already on-screen.)
+            onPause: { vm.takeBreak() }, onCancel: { vm.cancel() },
+            onDone: { vm.done(); MorphingIslandController.openApp() },
             onOpen: { b?.onOpen() }, onSetAside: { b?.onSetAside() }, onBack: { b?.onBack() },
             onOpenApp: onOpenApp,
             onNow: { f?.onNow() }, onLater: { f?.onLater() })
@@ -567,7 +617,11 @@ struct IslandHost: View {
 /// — so nothing sweeps under the cursor and there's no flicker. Focus-immune.
 @MainActor
 public final class MorphingIslandController {
-    private static let winSize = CGSize(width: 480, height: 300)
+    // Tall enough for the largest state (the gray one-breath block) so the content never
+    // overflows the fixed window — overflow would center it, pushing the top bar off the
+    // screen edge and cropping the bottom. The window is click-through, so the extra
+    // height costs nothing; the island stays top-pinned to the notch.
+    private static let winSize = CGSize(width: 480, height: 480)
     private let panel: NSPanel
     private let container = IslandContainer()
     private let hover = IslandHoverState()

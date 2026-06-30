@@ -24,9 +24,12 @@ public struct FocusView: View {
     var onAllow: (Target, Bool) -> Void
     var onDisallow: (Target) -> Void
     var onOpen: (Target) -> Void
+    var onSettings: () -> Void
 
     @State private var showAdd = false
     @State private var confirmStop = false
+    @State private var confirmDone = false
+    @State private var gearHover = false
 
     public init(intent: String, elapsedMin: Int, totalMin: Int?, expired: Bool,
                 openFreely: [Target] = [], safelist: [Target] = [],
@@ -35,15 +38,30 @@ public struct FocusView: View {
                 onCancel: @escaping () -> Void = {},
                 onAllow: @escaping (Target, Bool) -> Void = { _, _ in },
                 onDisallow: @escaping (Target) -> Void = { _ in },
-                onOpen: @escaping (Target) -> Void = { _ in }) {
+                onOpen: @escaping (Target) -> Void = { _ in },
+                onSettings: @escaping () -> Void = {}) {
         self.intent = intent; self.elapsedMin = elapsedMin; self.totalMin = totalMin; self.expired = expired
         self.openFreely = openFreely; self.safelist = safelist
         self.candidateApps = candidateApps; self.candidateSites = candidateSites
         self.onDone = onDone; self.onBreak = onBreak; self.onExtend = onExtend; self.onCancel = onCancel
         self.onAllow = onAllow; self.onDisallow = onDisallow; self.onOpen = onOpen
+        self.onSettings = onSettings
     }
 
     public var body: some View {
+        // "i'm done" routes through a full-screen check first — did the session land?
+        // (yes → record it · no → drop it · back → keep going). Not an ugly dialog.
+        if confirmDone {
+            DoneConfirmView(intent: intent,
+                            onSucceeded: onDone,
+                            onCanceled: onCancel,
+                            onBack: { confirmDone = false })
+        } else {
+            focusBody
+        }
+    }
+
+    private var focusBody: some View {
         // Mockup order (theme-a-screens.html · 03 focusing): the ring leads, then the
         // "focusing on" label + intent, then the tray, then the actions.
         VStack(spacing: 20) {
@@ -62,7 +80,7 @@ public struct FocusView: View {
                 .padding(.top, 14)
 
             HStack(spacing: 10) {
-                CTAButton("✓ i'm done", action: onDone)
+                CTAButton("✓ i'm done") { confirmDone = true }
                 // more time — bump the deadline (taper kicks in once expired). Only for a
                 // timeboxed session; an open-ended one has no countdown to extend.
                 if totalMin != nil {
@@ -77,6 +95,22 @@ public struct FocusView: View {
             .padding(.top, 14)
         }
         .screen()
+        // A quiet gear, top-trailing — same affordance as Home (ADR-0019: settings
+        // reachable from every surface, not just the command field). Overlay so the
+        // centered focus layout is untouched.
+        .overlay(alignment: .topTrailing) { settingsGear }
+    }
+
+    private var settingsGear: some View {
+        Button(action: onSettings) {
+            Image(systemName: "gearshape")
+                .font(.system(size: 18, weight: .regular))
+                .foregroundStyle(gearHover ? Theme.ink : Theme.muted)
+                .padding(6)
+        }
+        .buttonStyle(.plain).handCursor().help("settings · ⌘,")
+        .onHover { gearHover = $0 }
+        .padding(Theme.Space.lg)
     }
 
     // The session's open apps + sites as large, tappable tiles, with a trailing
@@ -84,7 +118,7 @@ public struct FocusView: View {
     private var sessionTray: some View {
         FlowLayout(spacing: 14, rowSpacing: 16) {
             ForEach(allowedApps + allowedSites, id: \.self) { target in
-                SessionTile(target: target, onOpen: { onOpen(target) }, onRemove: { onDisallow(target) })
+                SessionTile(target: target, onOpen: { onOpen(target) })
             }
             AddSessionTile { showAdd = true }
                 .popover(isPresented: $showAdd, arrowEdge: .bottom) {
@@ -131,33 +165,64 @@ public struct FocusView: View {
     private var ringSublabel: String? { totalMin != nil ? "left" : nil }
 }
 
+// MARK: - Done check (the "did it land?" gate before the payoff)
+
+/// A calm full-screen confirm between "i'm done" and the celebration — no ugly
+/// dialog. Yes records the session; no drops it (no shame); back returns to focus.
+public struct DoneConfirmView: View {
+    let intent: String
+    var onSucceeded: () -> Void
+    var onCanceled: () -> Void
+    var onBack: () -> Void
+
+    public init(intent: String, onSucceeded: @escaping () -> Void,
+                onCanceled: @escaping () -> Void, onBack: @escaping () -> Void) {
+        self.intent = intent; self.onSucceeded = onSucceeded
+        self.onCanceled = onCanceled; self.onBack = onBack
+    }
+
+    public var body: some View {
+        VStack(spacing: 18) {
+            Orb(size: 56)
+            Text("focusing on")
+                .font(Theme.rounded(12, .semibold)).foregroundStyle(Theme.muted)
+            Text(intent)
+                .font(Theme.rounded(23, .semibold)).foregroundStyle(Theme.ink)
+                .multilineTextAlignment(.center)
+            Text("did you get there?")
+                .font(Theme.rounded(28, .bold)).foregroundStyle(Theme.ink)
+                .padding(.top, 4)
+
+            VStack(spacing: 10) {
+                CTAButton("yes, it's done", action: onSucceeded)
+                Button("no, not this time", action: onCanceled).buttonStyle(GhostButtonStyle())
+            }
+            .frame(maxWidth: 300)
+            .padding(.top, 8)
+
+            Button(action: onBack) {
+                Text("← back").font(Theme.rounded(13, .semibold)).foregroundStyle(Theme.muted)
+            }
+            .buttonStyle(.plain).handCursor()
+            .padding(.top, 2)
+        }
+        .screen()
+    }
+}
+
 /// A session app/site on the Focus screen, iOS-home-screen style (same look as the
-/// shaping grid): tap the icon to open it now, the × badge to drop it from the
-/// session. Apps carry their real macOS icon; sites show the globe well (ADR-0005).
+/// shaping grid): tap the icon to open it now. Apps carry their real macOS icon;
+/// sites show the globe well (ADR-0005).
 struct SessionTile: View {
     let target: Target
     var onOpen: () -> Void
-    var onRemove: () -> Void
     var body: some View {
         Button(action: onOpen) {
             VStack(spacing: 6) {
-                ZStack(alignment: .topTrailing) {
-                    icon
-                        .frame(width: 58, height: 58)
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.tile))
-                        .shadow(color: Theme.ink.opacity(0.15), radius: 3, y: 2)
-                    Button(action: onRemove) {
-                        Text("×")
-                            .font(.system(size: 11, weight: .black, design: .rounded))
-                            .foregroundStyle(Theme.onAccent)
-                            .frame(width: 18, height: 18)
-                            .background(Theme.ink.opacity(0.55), in: Circle())
-                            .overlay(Circle().stroke(Theme.onAccent.opacity(0.5)))
-                    }
-                    .buttonStyle(.plain).handCursor()
-                    .offset(x: 6, y: -6)
-                    .help("remove from session")
-                }
+                icon
+                    .frame(width: 58, height: 58)
+                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.tile))
+                    .shadow(color: Theme.ink.opacity(0.15), radius: 3, y: 2)
                 Text(target.name)
                     .font(Theme.rounded(10, .medium))
                     .foregroundStyle(Theme.ink)
@@ -200,6 +265,7 @@ struct AddSessionTile: View {
                     .font(Theme.rounded(10, .medium))
                     .foregroundStyle(Theme.muted)
             }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain).handCursor()
         .help("add an app or site to this session")
@@ -332,6 +398,13 @@ public struct DoneView: View {
     }
 
     public var body: some View {
+        ZStack {
+            doneBody
+            ConfettiView().allowsHitTesting(false).ignoresSafeArea()
+        }
+    }
+
+    private var doneBody: some View {
         VStack(spacing: 14) {
             Orb(size: 56)
             Text("session complete").font(Theme.rounded(12, .semibold)).foregroundStyle(Theme.muted)
@@ -375,6 +448,106 @@ public struct DoneView: View {
     /// Consistency, not streaks — frame the return, never a perfect record.
     private var subline: String {
         "\(detoursText) · \(reclaimedHours)h reclaimed this week"
+    }
+}
+
+/// A pure-SwiftUI confetti fountain for the done screen — a calm spray rises from
+/// centre, then floats down on low gravity, each piece swaying and tumbling smoothly
+/// (no jitter). Low-variance by design: few pieces, narrow launch, gentle motion. No
+/// third-party deps (ADR-0001); colours come from the Theme palette.
+public struct ConfettiView: View {
+    private struct Piece {
+        let vx: CGFloat            // launch velocity, points / sec (screen coords, +y down)
+        let vy: CGFloat           // negative = upward
+        let gravity: CGFloat      // points / sec² — kept low for a slow float
+        let originX: CGFloat      // launch point, fraction of width (narrow band near centre)
+        let size: CGFloat
+        let spin: Double          // radians / sec — slow tumble
+        let swayAmp: CGFloat      // horizontal drift amplitude, points
+        let swayFreq: Double      // drift frequency
+        let phase: Double         // per-piece phase so sway + tumble don't sync
+        let delay: Double         // gentle emission stagger
+        let color: Color
+    }
+
+    /// When set, the burst is drawn at this fixed age — for static snapshots that can't
+    /// run the timeline. nil in the real app, where the animation drives `now`.
+    var debugAge: Double? = nil
+
+    @State private var pieces: [Piece] = []
+    @State private var start = Date()
+    private let life = 4.2         // seconds a piece stays alive (slow, gentle fall)
+    private let originY: CGFloat = 0.36
+
+    public init(debugAge: Double? = nil) { self.debugAge = debugAge }
+
+    public var body: some View {
+        TimelineView(.animation) { tl in
+            Canvas { ctx, size in
+                let now = debugAge ?? tl.date.timeIntervalSince(start)
+                let pieces = self.pieces.isEmpty ? Self.makePieces() : self.pieces
+                for p in pieces {
+                    let age = now - p.delay
+                    guard age >= 0, age <= life else { continue }
+                    let a = CGFloat(age)
+                    // Smooth leaf-like sway (continuous sine) layered on a low-gravity arc.
+                    let x = p.originX * size.width + p.vx * a
+                        + p.swayAmp * CGFloat(sin(p.swayFreq * age + p.phase))
+                    let y = originY * size.height + p.vy * a + 0.5 * p.gravity * a * a
+                    guard y < size.height + 60 else { continue }
+
+                    // Ease in over the first 0.3s, ease out over the last 1.1s — no pop.
+                    let rise = min(1, age / 0.3)
+                    let fall = age > life - 1.1 ? max(0, (life - age) / 1.1) : 1
+                    let alpha = CGFloat(rise * fall)
+                    let rot = p.spin * age
+                    // Continuous foreshorten (the strip tumbling about its long axis) —
+                    // stays in [0.3,1], so it never pinches to nothing the way abs(cos) did.
+                    let fore = 0.65 + 0.35 * cos(2.2 * age + p.phase)
+
+                    var strip = ctx
+                    strip.translateBy(x: x, y: y)
+                    strip.rotate(by: .radians(rot))
+                    strip.scaleBy(x: 1, y: CGFloat(fore))
+                    let rect = CGRect(x: -p.size * 0.62, y: -p.size * 0.34,
+                                      width: p.size * 1.24, height: p.size * 0.68)
+                    strip.fill(Path(roundedRect: rect, cornerRadius: 2),
+                               with: .color(p.color.opacity(alpha)))
+                }
+            }
+        }
+        .onAppear {
+            start = Date()
+            pieces = Self.makePieces()
+        }
+    }
+
+    // Brand-weighted, low-entropy palette — mostly the steel-blues, green/terracotta
+    // as occasional accents. Calmer than an even rainbow.
+    private static let palette: [Color] = [
+        Theme.accent, Theme.accent, Theme.accentBright, Theme.accentBright,
+        Theme.allow, Theme.block, Theme.ink2
+    ]
+
+    private static func makePieces() -> [Piece] {
+        (0..<70).map { i in
+            // A narrow upward fan from centre — low variance so it reads as one calm
+            // spray, not a chaotic explosion. Gravity is gentle, so it floats back down.
+            let spread = CGFloat.random(in: -190...190)        // modest horizontal fan
+            return Piece(
+                vx: spread,
+                vy: .random(in: -540 ... -360),                // always upward, tight range
+                gravity: .random(in: 320...400),               // low → slow, smooth descent
+                originX: .random(in: 0.46...0.54),             // narrow launch band
+                size: .random(in: 9...12),
+                spin: .random(in: -2.6...2.6),                 // slow tumble
+                swayAmp: .random(in: 7...16),
+                swayFreq: .random(in: 1.1...1.9),
+                phase: Double(i) * 0.7,                        // deterministic spread, no sync
+                delay: .random(in: 0...0.3),                   // gentle emission, not one pop
+                color: palette[i % palette.count]              // even, repeatable colour cycle
+            )
+        }
     }
 }
 
@@ -546,7 +719,8 @@ public struct RootView: View {
                               onCancel: vm.cancel,
                               onAllow: { vm.allow($0, remember: $1) },
                               onDisallow: { vm.disallow($0) },
-                              onOpen: { vm.open($0) })
+                              onOpen: { vm.open($0) },
+                              onSettings: { vm.showingSettings = true })
                 case .onBreak:
                     BreakView(remaining: vm.breakRemainingLabel, onBack: vm.endBreakNow)
                 }

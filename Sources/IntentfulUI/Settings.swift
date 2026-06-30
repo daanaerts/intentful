@@ -293,36 +293,25 @@ struct SettingsAddCell: View {
                     .foregroundStyle(hovered ? Theme.accent : Theme.muted)
             }
             .frame(width: 76)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain).handCursor()
         .onHover { hovered = $0 }
     }
 }
 
-/// A minimal wrapping row of chips (HStack-with-wrap), so standing-list chips flow.
-struct FlowChips<Content: View>: View {
-    let content: Content
-    init(@ViewBuilder content: () -> Content) { self.content = content() }
-    var body: some View {
-        // adaptive grid gives a simple wrap without a custom Layout
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), spacing: 6)], alignment: .leading, spacing: 6) {
-            content
-        }
-    }
-}
-
-/// The add-picker for a standing list — same iOS-grid language as the shaping
-/// screen (real macOS icons via `AppTile`), tier-scoped copy. Multi-select apps,
-/// or add a website, then commit. Writes through `vm.addToStanding`.
+/// The add-picker for a standing list — one omnibox over apps *and* sites: type a
+/// word to filter installed apps, type a domain (`gmail.com`) and it surfaces as a
+/// selectable website tile. Same iOS-grid language as the shaping screen (real macOS
+/// icons via `AppTile`, globe for sites), tier-scoped copy. Multi-select, then commit
+/// through `vm.addToStanding`.
 public struct StandingAddSheet: View {
     @ObservedObject var vm: SessionViewModel
     let tier: StandingTier
     var onClose: () -> Void
 
-    @State private var mode = 0           // 0 = apps, 1 = website
     @State private var query = ""
     @State private var picked: Set<Target> = []
-    @State private var host = ""
 
     public init(vm: SessionViewModel, tier: StandingTier, onClose: @escaping () -> Void) {
         self.vm = vm; self.tier = tier; self.onClose = onClose
@@ -331,14 +320,8 @@ public struct StandingAddSheet: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             header
-            Picker("", selection: $mode) {
-                Text("apps").tag(0)
-                Text("website").tag(1)
-            }
-            .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 220)
-
-            if mode == 0 { appPicker } else { sitePicker }
-
+            searchField
+            picker
             footer
         }
         .padding(22)
@@ -354,51 +337,37 @@ public struct StandingAddSheet: View {
         }
     }
 
-    private var appPicker: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Theme.muted)
-                TextField("search your apps…", text: $query)
-                    .textFieldStyle(.plain).font(Theme.rounded(13)).foregroundStyle(Theme.ink).tint(Theme.accent)
-            }
-            .padding(.horizontal, 13).padding(.vertical, 9).paperPill()
-
-            ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 16) {
-                    ForEach(vm.shapingSearchResults(query), id: \.self) { app in
-                        AppTile(target: app, selected: picked.contains(app)) { toggle(app) }
-                    }
-                }
-                .padding(.vertical, 4)
-            }
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Theme.muted)
+            TextField("search apps, or type a website…", text: $query)
+                .textFieldStyle(.plain).font(Theme.rounded(13)).foregroundStyle(Theme.ink).tint(Theme.accent)
+                .onSubmit { if let s = siteCandidate { toggle(s) } }
         }
-        .frame(maxHeight: .infinity)
+        .padding(.horizontal, 13).padding(.vertical, 9).paperPill()
     }
 
-    private var sitePicker: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Text("🌐").font(.system(size: 13))
-                TextField("example.com", text: $host)
-                    .textFieldStyle(.plain).font(Theme.rounded(14)).foregroundStyle(Theme.ink).tint(Theme.accent)
-                    .onSubmit { commitSite() }
-            }
-            .padding(.horizontal, 13).padding(.vertical, 11).paperPill()
-            if !vm.commonSites.isEmpty {
-                Text("or pick a common one").font(Theme.rounded(10, .bold)).foregroundStyle(Theme.faint)
-                FlowChips {
+    /// The omnibox results: a website tile first (when the query reads as a domain),
+    /// then matching apps. Empty query falls back to default apps + common sites so
+    /// there's always something to pick.
+    private var picker: some View {
+        ScrollView {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 16) {
+                if let site = siteCandidate {
+                    AppTile(target: site, selected: picked.contains(site)) { toggle(site) }
+                }
+                ForEach(gridApps, id: \.self) { app in
+                    AppTile(target: app, selected: picked.contains(app)) { toggle(app) }
+                }
+                if query.isEmpty {
                     ForEach(vm.commonSites, id: \.self) { s in
-                        Button { host = s.name; commitSite() } label: {
-                            Text("🌐 " + s.name).font(Theme.rounded(12, .semibold)).foregroundStyle(Theme.ink)
-                                .padding(.horizontal, 11).padding(.vertical, 6).paperPill()
-                        }
-                        .buttonStyle(.plain).handCursor()
+                        AppTile(target: s, selected: picked.contains(s)) { toggle(s) }
                     }
                 }
             }
-            Spacer(minLength: 0)
+            .padding(.vertical, 4)
         }
-        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(maxHeight: .infinity)
     }
 
     private var footer: some View {
@@ -407,25 +376,33 @@ public struct StandingAddSheet: View {
                 .buttonStyle(.plain).handCursor()
                 .font(Theme.rounded(13.5, .semibold)).foregroundStyle(Theme.muted)
             Spacer()
-            if mode == 0 {
-                CTAButton(picked.isEmpty ? "add" : "add \(picked.count)") { commitApps() }
-                    .opacity(picked.isEmpty ? 0.5 : 1)
-            }
+            CTAButton(picked.isEmpty ? "add" : "add \(picked.count)") { commit() }
+                .opacity(picked.isEmpty ? 0.5 : 1)
         }
+    }
+
+    /// Apps matching the query, minus any whose name collides with the live website
+    /// tile (so a domain query doesn't double up app + site).
+    private var gridApps: [Target] { vm.shapingSearchResults(query) }
+
+    /// `.site(...)` when the query parses as a bare domain (`gmail.com`, pasted URLs),
+    /// else nil. A plain word like `mail` stays an app filter.
+    private var siteCandidate: Target? {
+        let host = TargetMatcher.normalizedHost(query)
+        guard !host.isEmpty, !host.contains(" "), host.contains(".") else { return nil }
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard labels.count >= 2, labels.allSatisfy({ !$0.isEmpty }),
+              let tld = labels.last, tld.count >= 2, tld.allSatisfy(\.isLetter)
+        else { return nil }
+        return .site(host: host)
     }
 
     private func toggle(_ t: Target) {
         if picked.contains(t) { picked.remove(t) } else { picked.insert(t) }
     }
-    private func commitApps() {
+    private func commit() {
         guard !picked.isEmpty else { return }
         picked.forEach { vm.addToStanding($0, tier: tier) }
-        onClose()
-    }
-    private func commitSite() {
-        let h = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !h.isEmpty else { return }
-        vm.addToStanding(.site(host: h), tier: tier)
         onClose()
     }
 

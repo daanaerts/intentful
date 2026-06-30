@@ -8,7 +8,7 @@
 # Re-run with no args (or --unregister) to remove. Reload the extension after registering.
 set -euo pipefail
 
-HOST_NAME="com.intentful.bridge"
+HOST_NAME="eu.intentful.bridge"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 
 # Each Chromium browser reads its own NativeMessagingHosts dir.

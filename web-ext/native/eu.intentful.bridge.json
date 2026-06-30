@@ -1,5 +1,5 @@
 {
-  "name": "com.intentful.bridge",
+  "name": "eu.intentful.bridge",
   "description": "intentful engine bridge (Native Messaging host)",
   "path": "REPLACE_WITH_ABSOLUTE_PATH/intentful-bridge",
   "type": "stdio",

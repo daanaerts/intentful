@@ -425,7 +425,7 @@ against the MacOSX26.2 SDK; `remoteHostname` (SNI) / `remoteFlowEndpoint` (IP) /
 **Build / sign / run recipe:**
 1. **Portal** — App ID for the app → enable **System Extension** + **Network
    Extensions** capabilities (check content-filter + dns-proxy). Child App IDs for
-   each `.systemextension` (`com.intentful.filter`, `com.intentful.dnsproxy`).
+   each `.systemextension` (`eu.intentful.filter`, `eu.intentful.dnsproxy`).
    Generate **Developer-ID provisioning profiles** for all three.
 2. **Targets** — container app + 2 **system-extension** targets (NOT app
    extensions). Entitlements per `systemext-spike/*.entitlements`. **No App Sandbox.**
@@ -453,6 +453,54 @@ against the MacOSX26.2 SDK; `remoteHostname` (SNI) / `remoteFlowEndpoint` (IP) /
   — measure under the panic + watchdog.
 
 ---
+
+## 6c. Safari implementation reality — E1-Safari (VERIFIED 2026-06-30)
+
+The Chrome design (DNR session-rule `redirect`, driven live over Native Messaging) **does not
+port to Safari**. Two Safari restrictions, both discovered empirically during bring-up, forced a
+different *render* of the same engine decision. The brain + lane contract are unchanged.
+
+**Restriction 1 — Safari ignores DNR `redirect`.** The `updateSessionRules` call succeeds and the
+rule is present, but Safari never actually redirects the navigation (the regression §7.5 flagged).
+Confirmed by proving the whole upstream pipeline worked (worker alive, app-group lane read
+correctly with the host in `block`) while the page still loaded. *No error is raised* — a silent
+no-op, which is what made it expensive to diagnose. (Whether Safari honors DNR `block` wasn't
+separately tested — the content-script path below sidesteps DNR entirely.)
+
+**Restriction 2 — a Safari content script can't navigate the page to an extension URL.**
+`location.replace(chrome.runtime.getURL("blocked.html"))` from a content script is ignored (the
+page keeps loading). The privileged `chrome.tabs.update(tabId, {url})` from the **background** *is*
+allowed to navigate a tab to a `web_accessible_resource` extension page.
+
+**The Safari render (shipped):**
+- **Transport:** no `connectNative` push port; the background **polls** the native handler
+  (`browser.runtime.sendNativeMessage` → `SafariWebExtensionHandler`), which reads the app-group
+  `lane.json` (`LaneFile.writeShared` mirror) with the same TTL fail-open as the bridge. Detect
+  Safari by user-agent, **not** by `connectNative` (Safari may define it → wrong branch).
+- **Decision in a content script, from a cache:** Safari's MV3 service worker is idle-prone, so a
+  live worker round-trip at navigation time was racy (dropped messages) and laggy (~2s). Fix: the
+  background writes the lane to `chrome.storage.local` (on every update + a 30s alarm); the content
+  script reads **that** at `document_start` (reliable, worker-independent) and decides. Stale cache
+  (`ts` older than 90s) → fail open (never-stuck). A retrying `getLane` refreshes the cache and is
+  the cold-cache fallback.
+- **Navigation by the background:** content script → `{type:"navigateBlock"}` → background
+  `chrome.tabs.update(sender.tab.id, blocked.html?host&intent&mode)`; `window.stop()` first.
+- **Chrome is untouched:** still DNR session rules over the persistent `connectNative` port. The
+  content script is a no-op fallback there (DNR redirects before it runs).
+
+**Project/signing reality (Phase 0):** SwiftPM can't sign a Safari appex, so there's now an Xcode
+project (`Intentful/Intentful.xcodeproj`) wrapping the SwiftPM package as a local dependency
+(`swift test`/snapshots unchanged). App target = our SwiftUI app (`IntentfulUI` product + the
+existing `@main`), **unsandboxed**; appex sandboxed; shared app group `A3WF756PG4.eu.intentful`
+(bundle-id scheme moved `com.intentful.*` → `eu.intentful.*`). Run the **signed** build (Xcode ⌘R
+or the built `.app`) for Safari — `bundle-app.sh`'s ad-hoc build has no app-group entitlement, so
+it can't feed the appex. ⚠️ Both builds share bundle id `eu.intentful.app`; running both at once
+makes LaunchServices/Safari resolve the extension to the wrong (appex-less) app — run exactly one.
+Setup runbook: `Intentful/SETUP.md`.
+
+_Still open for Safari: engine-owned "open anyway" (DNR `allow` doesn't apply in Safari, so the
+gray one-breath needs the content script to honor a per-session exception); and distribution off
+the dev "Allow Unsigned Extensions" toggle (notarized → should be automatic)._
 
 ## 7. Open questions / VERIFY-before-build
 

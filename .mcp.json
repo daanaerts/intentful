@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "intentful": {
+      "type": "stdio",
+      "command": ".build/debug/intentful-mcp",
+      "args": []
+    }
+  }
+}

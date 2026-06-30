@@ -36,10 +36,14 @@ public final class SessionViewModel: ObservableObject {
     /// current session; the next `start()` re-arms.
     @Published public var enforcementEnabled = true
 
-    // Dev enforcement guard (see DevGuard.swift): while building the disruptive
-    // actuator, ONLY armed targets actually get friction/block; everything else
-    // that would be enforced is shadow-logged, not disrupted. Default: armed.
-    @Published public var devGuardArmed = true
+    // Dev enforcement guard (see DevGuard.swift): when ARMED, only armed targets actually get
+    // friction/block; the rest are shadow-logged. It was a blast-radius limiter for building the
+    // actuator (ADR-0003).
+    // OFF by decision (2026-06-30, ADR-0019 amendment): testing showed the guard made the user's
+    // REAL curated block list inert (only the dev-armed subset bit). Disarmed until further notice
+    // — the block list AND the gray friction enforce for real, for every target. The 🛠 debug
+    // toggle still flips it live; set back to `true` to restore the bounded set.
+    @Published public var devGuardArmed = false
     @Published public var armedTargets: [Target] = SessionViewModel.devArmedDefault
     @Published public private(set) var shadowLog: [ShadowEvent] = []
 
@@ -363,8 +367,13 @@ public final class SessionViewModel: ObservableObject {
         draft = item.text
         refreshInline()
         if !item.targets.isEmpty {
-            inlineApps = item.targets.filter { $0.type == .app }.compactMap(resolveInstalledApp)
-            inlineSites = item.targets.filter { $0.type == .site }
+            // Recorded session targets are the *finalized* lane, which merges in the
+            // always-allowed safelist (SessionEngine.finalize). Those are always-on, not
+            // session picks — strip them so recall shows only the chosen apps/sites,
+            // matching how a fresh inline shape looks (never echoes the safelist).
+            let chosen = item.targets.filter { !TargetMatcher.matches($0, anyOf: engine.settings.safelist) }
+            inlineApps = chosen.filter { $0.type == .app }.compactMap(resolveInstalledApp)
+            inlineSites = chosen.filter { $0.type == .site }
             inlineUserEdited = true
         }
         recalledDraft = true   // a restore, not a prediction — don't log this start (Rung 4)
@@ -936,28 +945,41 @@ public final class SessionViewModel: ObservableObject {
     // MARK: - Spawn fork + kept ideas (MCP-GATE Phase 1 + 2: park the good)
 
     private var forkTimer: Timer?
+    /// The alignment-log entry (by callId) the current fork is about, so now/later lands on
+    /// the right judgement. nil for the debug/manual fork (no judgement to label). MCP-GATE M1.
+    private var forkCallId: String?
 
     /// Raise the spawn fork in the island. IGNORING it auto-dismisses == `now` — zero
     /// penalty, parallelism untouched (brain_fry design-impl 1: tax the reactive spawn,
     /// never the intentional). `later` keeps the idea (+ optional verbatim prompt) so it
     /// returns at a seam — and capture only ever pairs with real retrieval (§4 / Phase 2).
-    public func raiseFork(taskSummary: String, capturedPrompt: String = "") {
+    public func raiseFork(taskSummary: String, capturedPrompt: String = "", callId: String? = nil) {
         guard phase == .focusing || phase == .expired else { return }
+        forkCallId = callId
         let summary = taskSummary, prompt = capturedPrompt
         islandFork = IslandFork(
             taskSummary: summary, intent: intentSummary, keptCount: openKeptCount,
-            onNow:   { [weak self] in self?.clearFork() },
+            onNow:   { [weak self] in self?.forkNow() },
             onLater: { [weak self] in self?.forkLater(summary: summary, capturedPrompt: prompt) })
         forkTimer?.invalidate()
         let t = Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { [weak self] _ in
-            Task { @MainActor in self?.clearFork() }   // ignored == now
+            Task { @MainActor in self?.forkNow() }   // ignored == now (the reactive default)
         }
         RunLoop.main.add(t, forMode: .common)
         forkTimer = t
     }
 
+    /// "now" (or ignoring the fork) — proceed, zero penalty. Records the now/later
+    /// ground truth onto THIS fork's judgement (no-op for the debug fork, no callId).
+    private func forkNow() {
+        if let id = forkCallId { engine.recordAlignmentChoice(.now, forCallId: id) }
+        persistAndSync()
+        clearFork()
+    }
+
     private func forkLater(summary: String, capturedPrompt: String) {
         engine.keep(summary: summary, capturedPrompt: capturedPrompt, source: .spawnFork)
+        if let id = forkCallId { engine.recordAlignmentChoice(.later, forCallId: id) }
         persistAndSync()
         // The first trust-by-return moment (brain_fry §5): briefly acknowledge that the
         // idea is kept and WILL return — so "later" never feels like it vanished. The
@@ -975,7 +997,91 @@ public final class SessionViewModel: ObservableObject {
     public func clearFork() {
         forkTimer?.invalidate(); forkTimer = nil
         islandFork = nil
+        forkCallId = nil
     }
+
+    /// A new Claude session opened while you're focusing (the SessionStart hook) — raise a
+    /// quiet re-anchor nudge. No task yet at session-open, so it's awareness only: name the
+    /// focus, offer the calm way back; ignoring it == carry on. Never clobbers a real
+    /// capture fork already in flight. MCP-GATE Phase 4.5.
+    public func raiseReanchor() {
+        guard phase == .focusing || phase == .expired, islandFork == nil else { return }
+        forkCallId = nil   // no judgement to label
+        islandFork = IslandFork(
+            taskSummary: "", intent: intentSummary, keptCount: openKeptCount, reanchor: true,
+            onNow:   { [weak self] in self?.clearFork() },    // carry on
+            onLater: { [weak self] in self?.clearFork() })    // ← back (the reminder is the value)
+        forkTimer?.invalidate()
+        let t = Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.clearFork() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        forkTimer = t
+    }
+
+    // MARK: - MCP relay bridge (Phase 4) — the app side of the file IPC
+
+    private var mcpBridge: MCPEventBridge?
+
+    /// Start watching the MCP drop-dir (the app side of the relay IPC). Called once at
+    /// launch by the AppDelegate. Idempotent.
+    public func startMCP() {
+        guard mcpBridge == nil else { return }
+        let b = MCPEventBridge(vm: self)
+        mcpBridge = b
+        b.start()
+    }
+
+    /// Ingest a Claude-initiated `park_vector` (the relay's durable inbox file). Idempotent
+    /// by id; fills the intent context the relay can't see (Tier 0 keeps it on-device).
+    public func ingestPark(_ inbox: ParkInbox) {
+        engine.ingest(inbox)
+        persistAndSync()
+    }
+
+    /// Record a judged `check_alignment`: the private replay log (for tuning τ) + the
+    /// audit row (what crossed). Tier 0 never logs the intent as crossed. MCP-GATE Phase 3/4.
+    public func recordAlignment(req: MCPRequest, result: AlignmentResult) {
+        engine.logAlignment(callId: req.callId, intentSummary: intentSummary, taskSummary: req.taskSummary, result: result)
+        let token = result.verdict == .aligned ? "aligned" : "continue"
+        let tier1 = engine.settings.mcpPrivacy == .claudeReadsIntent
+        engine.logMCPExchange(tool: .checkAlignment, inbound: req.taskSummary, outbound: token,
+                              privacy: engine.settings.mcpPrivacy, crossedIntent: tier1)
+        persistAndSync()
+    }
+
+    // EDGE-TRIGGER state (MCP-GATE refinement): surface drift on the VEER — the moment you
+    // cross from on-track to off — not on every off-topic prompt. Re-arms when a prompt comes
+    // back aligned; a cooldown backstops rapid flapping. Reset per session (in `sync`).
+    private var driftArmed = true
+    private var lastDriftSurfacedAt: Date?
+    private static let driftConfidenceFloor = 0.5    // ignore low-confidence "maybe off" calls
+    private static let driftCooldown: TimeInterval = 180   // ≥3 min between surfaces, even if it keeps reading off
+
+    /// Decide whether a judged prompt should SURFACE (raise the island / let Tier-1 coach).
+    /// Edge-triggered + cooled, so a tangent flags ONCE, not every message. Returns whether
+    /// it surfaced — the relay/hook uses this so Tier-1 only nudges on a real veer.
+    @discardableResult
+    public func considerDrift(taskSummary: String, result: AlignmentResult, callId: String) -> Bool {
+        let confidentDrift = result.verdict == .divergent && result.confidence >= Self.driftConfidenceFloor
+        guard confidentDrift else { driftArmed = true; return false }   // on track / unsure → re-arm for the next veer
+        let cooled = lastDriftSurfacedAt.map { Date().timeIntervalSince($0) >= Self.driftCooldown } ?? true
+        guard driftArmed, cooled else { return false }                 // already flagged this episode / cooling down
+        driftArmed = false
+        lastDriftSurfacedAt = Date()
+        raiseFork(taskSummary: taskSummary, callId: callId)            // Tier 0 island (Tier 1 also gets the in-chat nudge)
+        return true
+    }
+
+    /// Flip the MCP privacy stance live (Tier 0 on-device-only ↔ Tier 1 claude-reads-intent).
+    /// Persisting re-writes `status.json` immediately (the tier is in the dedup key), so the
+    /// next prompt-hook sees the new tier. The full Settings toggle is Phase 5; this is the
+    /// dogfood flip. MCP-GATE §5.1.
+    public func setMCPPrivacy(_ p: MCPPrivacy) {
+        engine.settings.mcpPrivacy = p
+        persistAndSync()
+    }
+    public var mcpPrivacy: MCPPrivacy { engine.settings.mcpPrivacy }
 
     // The kept-ideas store, surfaced for the three resurface seams.
     public var keptIdeas: [KeptIdea] { engine.keptIdeas }
@@ -1258,42 +1364,59 @@ public final class SessionViewModel: ObservableObject {
         breakRemaining = s.breakEndsAt.map { max(0, $0.timeIntervalSinceNow) } ?? 0
         // A fork only makes sense mid-session — never let it float over a finished/idle
         // state (and never let a stale "later" keep with a now-empty intent). MCP-GATE M1.
-        if islandFork != nil, phase != .focusing, phase != .expired { clearFork() }
+        if phase != .focusing, phase != .expired {
+            if islandFork != nil { clearFork() }
+            driftArmed = true; lastDriftSurfacedAt = nil   // each session starts armed (edge-trigger reset)
+        }
         syncLane()
     }
 
     // MARK: - Browser lane (Phase E1 — drives web-ext via lane.json + intentful-bridge)
 
-    // The site dev-guard armed set (ADR-0003): the ONLY sites the browser layer may block
-    // while developing. youtube deferred (its Google-SSO redirect hop breaks the dev's login).
-    private static let webArmedSites = ["x.com", "instagram.com", "facebook.com"]
+    // (The site dev-guard armed set was removed 2026-06-30, ADR-0019 / option B — the browser
+    // layer now gates the user's full block-list sites, not a dev-armed subset. See syncLane.)
     private static let webAuthAllow = ["accounts.", "login.", "auth.", "oauth", "sso.", "signin."]
     private static let heartbeatInterval: TimeInterval = 15   // re-stamp the lane this often while focusing
     private var lastLaneKey: String?
     private var lastHeartbeatAt: Date?
 
     /// Mirror the engine's site verdicts to lane.json (read by `intentful-bridge`, rendered by
-    /// the extension). Only the armed set is eligible. Writes on change — or every
-    /// `heartbeatInterval` while focusing to refresh the liveness stamp, so if the app dies the
-    /// bridge's TTL lifts blocking (never-stuck). The engine decides — we just serialize.
+    /// the extension). Gates the user's full block-list sites (always-on). Writes on change — or
+    /// every `heartbeatInterval` while a wall is held to refresh the liveness stamp, so if the app
+    /// dies the bridge's TTL lifts blocking (never-stuck). The engine decides — we just serialize.
     private func syncLane() {
         let focusing = (phase == .focusing || phase == .expired)
-        // Evaluate each armed site through the engine, then split by zone (ADR-0017): a `.block`
-        // host is the WALL (no "open anyway"); a `.wait` host is the gray ONE-BREATH. The block
-        // page renders the right mode per host. `block` stays the union (what to gate at all).
-        let evaluated: [(String, AccessDecision)] = focusing
-            ? Self.webArmedSites.map { ($0, engine.decide(.site(host: $0))) }
-            : []
+        // No dev guard + ALWAYS-ON (2026-06-30, ADR-0019 / option B): the browser layer gates the
+        // user's FULL block-list sites — not a dev-armed subset — and regardless of an active session,
+        // mirroring the app wall (the block list is a standing wall, idle too). Each → `.block` → the
+        // WALL. (Per-site gray one-breath retired; the gray zone is the open-web/allow-list model.)
+        let blockSites = engine.settings.kryptonite.compactMap { $0.type == .site ? $0.name : nil }
+        let evaluated: [(String, AccessDecision)] = blockSites.map { ($0, engine.decide(.site(host: $0))) }
         let block = evaluated.filter { $0.1 != .open }.map { $0.0 }
         let walls = evaluated.filter { $0.1 == .block }.map { $0.0 }
-        let key = "\(focusing)|\(intentSummary)|\(block.joined(separator: ","))|\(walls.joined(separator: ","))"
+        // The privacy tier is in the key so a Tier-1→Tier-0 downgrade rewrites status.json
+        // IMMEDIATELY (drops the intent), not after the next 15s heartbeat (MCP-GATE M3).
+        let key = "\(focusing)|\(engine.settings.mcpPrivacy.tier)|\(intentSummary)|\(block.joined(separator: ","))|\(walls.joined(separator: ","))"
         let now = Date()
-        let refresh = focusing && (lastHeartbeatAt.map { now.timeIntervalSince($0) >= Self.heartbeatInterval } ?? true)
+        // Keep-alive whenever a wall is held (idle too), so the bridge's TTL never falsely lifts an
+        // always-on block; it goes stale only if the app actually dies (the never-stuck guarantee).
+        let refresh = !block.isEmpty && (lastHeartbeatAt.map { now.timeIntervalSince($0) >= Self.heartbeatInterval } ?? true)
         guard key != lastLaneKey || refresh else { return }
         lastLaneKey = key
         lastHeartbeatAt = now
-        LaneFile.write(focusing: focusing, block: block, walls: walls, authAllow: Self.webAuthAllow,
-                       intent: focusing ? intentSummary : "", heartbeat: now.timeIntervalSince1970)
+        // writeShared mirrors the same snapshot to the home path (Chrome bridge) AND the app-group
+        // container (the Safari handler + the E2 sysext, which can't read the home path). E1-Safari/E2.
+        LaneFile.writeShared(focusing: focusing, block: block, walls: walls, authAllow: Self.webAuthAllow,
+                             intent: focusing ? intentSummary : "", heartbeat: now.timeIntervalSince1970)
+        // The MCP relay's session projection (MCP-GATE Phase 4): same heartbeat cadence,
+        // so a crash goes stale within the TTL and the relay fails open. Tier 0: NO intent
+        // is ever written here — only Tier 1 (claudeReadsIntent) lets it cross.
+        let tier1 = engine.settings.mcpPrivacy == .claudeReadsIntent
+        MCPFiles.write(MCPStatus(active: focusing, tier: engine.settings.mcpPrivacy.tier,
+                                 startedAt: engine.session.startedAt?.timeIntervalSince1970,
+                                 heartbeat: now.timeIntervalSince1970,
+                                 intent: (tier1 && focusing) ? intentSummary : nil),
+                       to: MCPFiles.statusFile)
     }
 }
 

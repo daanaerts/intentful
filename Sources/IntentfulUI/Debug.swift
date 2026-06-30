@@ -28,6 +28,19 @@ public struct DebugView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .buttonStyle(.plain).handCursor().padding(.top, 6)
+                    // MCP-GATE Phase 4.5 dev toggle: flip the privacy tier live. Tier 0 =
+                    // island only (on-device, zero tokens); Tier 1 = Claude also coaches
+                    // in-chat (reads the intent). The full Settings toggle is Phase 5.
+                    Button {
+                        vm.setMCPPrivacy(vm.mcpPrivacy == .claudeReadsIntent ? .onDeviceOnly : .claudeReadsIntent)
+                    } label: {
+                        Text(vm.mcpPrivacy == .claudeReadsIntent
+                             ? "◉ mcp tier 1 — claude coaches in-chat (tap → on-device only)"
+                             : "○ mcp tier 0 — on-device only (tap → let claude coach in-chat)")
+                            .font(Theme.rounded(12, .semibold)).foregroundStyle(Theme.accent)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.plain).handCursor().padding(.top, 2)
                     Text("running apps · graceful quit")
                         .font(Theme.rounded(11, .semibold)).foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)

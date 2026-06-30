@@ -330,6 +330,7 @@ struct HomeContent: View {
                 .frame(width: 34, height: 34)
                 .overlay(RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous)
                     .strokeBorder(Theme.line2, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain).handCursor().help("add an app or site · ⌘K")
         .overlay(alignment: .bottom) { if keys.showKeys { KeyBadge("⌘K").offset(y: 22) } }

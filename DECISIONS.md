@@ -904,9 +904,13 @@ membership, with **no intensity dial**:
 1. **open (white)** — `safelist` (always-open essentials) ∪ the session's
    `plan.openFreely` (the intent's apps & sites). Opens instantly, no friction.
 2. **one-breath (gray)** — *everything else off-lane.* A single **8-second** warm
-   pause (≈ one deep breath; `frictionDelay` 30 → **8**). This is **behavior, not a
-   setting** — there is no list and no dial for it. The reach you didn't plan but
-   didn't forbid (checking tomorrow's weather mid-email) gets one breath, then opens.
+   pause (≈ one deep breath). This is **behavior, not a setting** — there is no list
+   and no dial for it. The reach you didn't plan but didn't forbid (checking tomorrow's
+   weather mid-email) gets one breath, then opens. _(Impl note, 2026-06-30: the breath
+   is the canonical constant `SessionEngine.oneBreath = 8`, **not** the stored
+   `Settings.frictionDelay` — that field drifted to 30 in old state.json and is now
+   legacy/never-read, like `EnforcementIntensity`. Friction is fixed; the constant
+   guarantees it can't drift again.)_
 3. **wall (black)** — the standing **"set aside"** list (`Settings.kryptonite`, the
    list the VM already exposes as `blocklist`). A **hard `.block`** for the whole
    session — *not* the 90s pause ADR-0008 made it. The things you've decided don't
@@ -1199,4 +1203,33 @@ for an internal `reveal()` + a "quit intentful" action; new `IntentfulWindow.mai
 The island back-hero shows "← okay" for an idle wall hit (no session intent to go "back to").
 Pure-core test pins "the block list bites with no active session." **Not changed:** the 🎟️ break
 still frees only the gray zone (never the wall); panic (⌃⌥⌘-Esc) still drops enforcement for now.
+
+**Amendment (2026-06-30, same day — dogfood overturned "keep it dev-guarded").** Live testing showed
+the dev guard (ADR-0003) made the user's *real* curated block list **inert**: with `devGuardArmed`
+on, only the tiny dev-armed set (Preview/Calendar/Steam/youtube/instagram/x) actually bit; a
+hand-blocked app like WhatsApp got silently shadow-logged, so the always-on wall looked broken. The
+guard's purpose — bounding *accidental* over-block while building the actuator — doesn't apply to a
+deliberately-curated list. **Decision (option B, "no guard until further notice"):** the dev guard is
+**off** — `SessionViewModel.devGuardArmed = false` (apps), and `syncLane` now feeds the browser layer
+the user's **full block-list sites** instead of the 3-site `webArmedSites` subset (which is deleted).
+The block list (and the gray friction) now enforce for real, for every target; the 🛠 debug toggle
+still flips the guard live if we want the bounded set back. **Trade-off accepted:** with the guard
+off, an *active session* frictions every off-lane app (enforce-all), and the per-site gray
+one-breath enumeration is retired (the gray zone is the open-web/allow-list model, not a host list).
+**Sites are always-on too (DONE + verified in Chrome, same day).** Block-list **sites** now enforce
+with no session — full parity with the app wall (the original "even with no sessions" ask). It took
+four coordinated layers, each of which carried a copy of the dev-armed subset: (1) `syncLane` writes
+the user's full block-list sites as walls **always** (not `focusing`-gated) + keeps the heartbeat
+fresh while any wall is held; (2) `intentful-bridge` gates `block`/`walls` by **freshness** (TTL),
+not by `focusing` — a dead app still empties them → fail-OPEN, so the **never-stuck** guarantee is
+intact; (3) the extension's `active` gate drops its `focusing` requirement (blocks whenever walls
+exist); (4) the web-ext **manifest `host_permissions`** was `*://x.com/* | instagram | facebook`
+only — broadened to `<all_urls>`, because MV3 `declarativeNetRequest` **redirect** rules need host
+access to the matched URL and the block list is user-defined (the ext has no content scripts; this
+is redirect capability only). Verified live: with no session running, navigating Chrome to a
+block-listed site (youtube.com / slither.io) redirects to the wall. The bridge was also **registered
+for Chrome** (`web-ext/native/register.sh`, the manifest was absent — Chrome had been on the
+fallback set, which is why it differed from Safari). **Safari parity** still pending: the `.appex`
+carries its own copy of `manifest.json` + the bridge, so it needs the same `host_permissions`
+broadening + an Xcode rebuild.
 

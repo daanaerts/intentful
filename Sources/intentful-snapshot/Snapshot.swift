@@ -10,10 +10,19 @@ import IntentfulUI
 @MainActor
 struct Snapshot {
     static func main() {
-        let dirArg = CommandLine.arguments.dropFirst().first
+        let args = Array(CommandLine.arguments.dropFirst())
+        let dirArg = args.first(where: { !$0.hasPrefix("--") })
             ?? FileManager.default.temporaryDirectory.appendingPathComponent("intentful-shots").path
         let outDir = URL(fileURLWithPath: dirArg, isDirectory: true)
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        // --live: run a real AppKit run loop so TimelineView actually animates, then
+        // screenshot the live DoneView mid-confetti. ImageRenderer never ticks a
+        // TimelineView, so this is the only way to verify the animation runs.
+        if args.contains("--live") {
+            liveCaptureDone(in: outDir)
+            return
+        }
 
         // Home — the command field (ADR-0016). Empty: just the field + corners.
         render(GateView(vm: SessionViewModel(engine: SessionEngine())), name: "1-gate", in: outDir)
@@ -37,7 +46,7 @@ struct Snapshot {
             RunningAppInfo(id: 1, name: "Safari", bundleID: "com.apple.Safari", isSelf: false),
             RunningAppInfo(id: 2, name: "Xcode", bundleID: "com.apple.dt.Xcode", isSelf: false),
             RunningAppInfo(id: 3, name: "Notes", bundleID: "com.apple.Notes", isSelf: false),
-            RunningAppInfo(id: 4, name: "intentful", bundleID: "com.intentful.app", isSelf: true),
+            RunningAppInfo(id: 4, name: "intentful", bundleID: "eu.intentful.app", isSelf: true),
         ]
         render(VStack(spacing: 8) {
             Text("🛠 capability debug").font(Theme.rounded(24, .bold)).foregroundStyle(Theme.ink)
@@ -126,6 +135,10 @@ struct Snapshot {
         ]
         render(FocusView(intent: "write the Q3 memo", elapsedMin: 12, totalMin: 45, expired: false,
                          openFreely: nameOnlyLane, onDone: {}, onBreak: {}, onExtend: {}), name: "2b-focus-nameonly", in: outDir)
+        render(DoneConfirmView(intent: "write the Q3 memo", onSucceeded: {}, onCanceled: {}, onBack: {}),
+               name: "3c-done-confirm", in: outDir)
+        render(ZStack { Theme.paper; ConfettiView(debugAge: 0.9) },
+               name: "4b-confetti", in: outDir)
         render(DoneView(minutes: 47, intent: "write the Q3 memo", detours: 0, reclaimedHours: 9,
                         keptCount: 2, onReviewKept: {}, onContinue: {}), name: "4-done", in: outDir)
         render(BreakView(remaining: "14:32", onBack: {}), name: "5-break", in: outDir)
@@ -248,6 +261,16 @@ struct Snapshot {
                            taskSummary: "build a Tally survey of how people use AI", keptCount: 1)
             }.frame(maxWidth: .infinity, alignment: .top)
         }, name: "6f-island-fork", in: outDir, height: 380)
+        // The SessionStart re-anchor nudge (MCP-GATE Phase 4.5): a new Claude session opened —
+        // no task yet, so awareness only: name the focus, offer the calm way back.
+        render(ZStack { desktop()
+            ZStack(alignment: .top) {
+                Rectangle().fill(.black).frame(width: 200, height: 38)
+                IslandView(mode: .fork, intent: "ship v1 to 3 people", progress: 0.36,
+                           minutesLeft: "29m left", time: "25m", clamped: true, notchSize: notch,
+                           keptCount: 1, forkReanchor: true)
+            }.frame(maxWidth: .infinity, alignment: .top)
+        }, name: "6g-island-reanchor", in: outDir, height: 340)
         // Dormant island (no session) — empty grey ring · "off" · pinned to the notch.
         render(ZStack { desktop()
             ZStack(alignment: .top) {
@@ -297,5 +320,38 @@ struct Snapshot {
             return
         }
         try? png.write(to: dir.appendingPathComponent("\(name).png"))
+    }
+
+    /// Show the real DoneView in a window, let the run loop tick the confetti
+    /// animation, then capture the window's live content at a few moments.
+    static func liveCaptureDone(in dir: URL) {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.regular)
+
+        let view = DoneView(minutes: 47, intent: "write the Q3 memo", detours: 0,
+                            reclaimedHours: 9, keptCount: 2, onReviewKept: {}, onContinue: {})
+            .frame(width: 940, height: 680)
+        let hosting = NSHostingView(rootView: view)
+        hosting.frame = NSRect(x: 0, y: 0, width: 940, height: 680)
+
+        let window = NSWindow(contentRect: hosting.frame,
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = hosting
+        window.makeKeyAndOrderFront(nil)
+        app.activate(ignoringOtherApps: true)
+
+        // Capture at several points across the burst's 3.4s life.
+        let shots: [Double] = [1.2, 2.2, 3.2]
+        for (i, t) in shots.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + t) {
+                guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { return }
+                hosting.cacheDisplay(in: hosting.bounds, to: rep)
+                if let png = rep.representation(using: .png, properties: [:]) {
+                    try? png.write(to: dir.appendingPathComponent("live-confetti-\(i).png"))
+                }
+                if i == shots.count - 1 { app.terminate(nil) }
+            }
+        }
+        app.run()
     }
 }

@@ -10,7 +10,13 @@ set -euo pipefail
 
 CONFIG="${1:-debug}"          # debug | release
 APP_NAME="Intentful"
-BUNDLE_ID="com.intentful.app"
+# A DISTINCT bundle id from the signed Xcode build (eu.intentful.app). They must differ:
+# both apps otherwise claim eu.intentful.app, and LaunchServices/Safari then resolve the Safari
+# Web Extension to whichever copy registered last — and this ad-hoc build has no appex, which
+# silently breaks Safari blocking. The `.dev` id lets the quick SwiftPM build (enforcement/snapshot
+# iteration) coexist with the signed build (Safari/E2). It still has no app-group entitlement, so
+# it can't feed the Safari appex — use the signed build for Safari. (PHASE-E §6c.)
+BUNDLE_ID="eu.intentful.app.dev"
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 OUT="$ROOT/$APP_NAME.app"
 
@@ -38,7 +44,7 @@ cat > "$OUT/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>            <string>$APP_NAME</string>
-    <key>CFBundleDisplayName</key>     <string>$APP_NAME</string>
+    <key>CFBundleDisplayName</key>     <string>Intentful (dev)</string>
     <key>CFBundleIdentifier</key>      <string>$BUNDLE_ID</string>
     <key>CFBundleExecutable</key>      <string>$APP_NAME</string>
     <key>CFBundleIconFile</key>        <string>AppIcon</string>

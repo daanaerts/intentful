@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- DNS-proxy system extension (com.intentful.dnsproxy). RESTRICTED NE entitlement →
+<!-- DNS-proxy system extension (eu.intentful.dnsproxy). RESTRICTED NE entitlement →
      embed its own Developer-ID provisioning profile. Same app group as the container app. -->
 <plist version="1.0">
 <dict>
@@ -10,7 +10,7 @@
     </array>
     <key>com.apple.security.application-groups</key>
     <array>
-        <string>$(TeamIdentifierPrefix)com.intentful</string>
+        <string>$(TeamIdentifierPrefix)eu.intentful</string>
     </array>
 </dict>
 </plist>

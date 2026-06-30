@@ -91,7 +91,7 @@ public enum ClearOnStart: String, Codable, Sendable, CaseIterable { case ask, su
 public struct Settings: Codable, Equatable, Sendable {
     public var safelist: [Target]        // "always allowed" — joins every session (ADR-0017 white)
     public var kryptonite: [Target]      // the "block list" — the session-long wall (ADR-0017 black)
-    public var frictionDelay: TimeInterval   // the one-breath gray pause (ADR-0017): ~8s
+    public var frictionDelay: TimeInterval   // LEGACY since ADR-0017 (friction is fixed, not a dial); the gray pause is now SessionEngine.oneBreath. Kept for tolerant-decode
     public var kryptoniteDelay: TimeInterval // DEAD since ADR-0017 (set-aside is a wall, not a pause); kept for tolerant-decode
     public var defaultFreePlay: TimeInterval
     public var breakLength: TimeInterval

@@ -20,6 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let w = AppActivationWatcher(vm: .shared)
         watcher = w
         panic = PanicHotKey { MainActor.assumeIsolated { w.panic() } }
+        // The MCP relay bridge (MCP-GATE Phase 4): watch the drop-dir, judge alignment
+        // requests in-app, reconcile parked ideas. Reads/writes only the local mcp/ dir.
+        SessionViewModel.shared.startMCP()
     }
 
     // ⌘Q (and the app-menu Quit) route here. Unless it's a deliberate quit, we DON'T die:

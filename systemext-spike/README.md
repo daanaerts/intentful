@@ -36,7 +36,7 @@ in the Developer portal — **no Apple approval, no MDM, no supervision**.
    the identity intentful ships under (distinct from the personal `NZAQZ23W6H` dev
    team). **→ Register all E2 App IDs, the app group, and the provisioning profiles
    under the Wildflyer team (A3WF756PG4), and set the Xcode project's team to it**,
-   so `$(TeamIdentifierPrefix)` (and the `A3WF756PG4.com.intentful` app group) match
+   so `$(TeamIdentifierPrefix)` (and the `A3WF756PG4.eu.intentful` app group) match
    between dev and release. _Back up the cert's private key as a password-protected
    `.p12` — Apple cannot regenerate it, and Developer ID cert slots are limited._
 2. **An Xcode project.** SwiftPM + the repo's `bundle-app.sh` (ad-hoc `codesign
@@ -99,16 +99,16 @@ profiles so the new profile carries the `networkextension` entitlement allowlist
 
 | App ID (bundle id) | role | capabilities |
 |---|---|---|
-| `com.intentful.app` | container app | **Network Extensions** · **App Groups** |
-| `com.intentful.filter` | content-filter sysext | **Network Extensions** · **App Groups** |
-| `com.intentful.dnsproxy` | dns-proxy sysext | **Network Extensions** · **App Groups** |
+| `eu.intentful.app` | container app | **Network Extensions** · **App Groups** |
+| `eu.intentful.filter` | content-filter sysext | **Network Extensions** · **App Groups** |
+| `eu.intentful.dnsproxy` | dns-proxy sysext | **Network Extensions** · **App Groups** |
 
 (`com.apple.developer.system-extension.install` is **not** a portal checkbox — it's
 added by Xcode's **System Extension** capability on the app target, step D.)
 
 ### C. App Group (portal → Identifiers → App Groups → +)
 - Create one group matching the `application-groups` value in the `*.entitlements`
-  here (`$(TeamIdentifierPrefix)com.intentful`, i.e. `<TeamID>.com.intentful`).
+  here (`$(TeamIdentifierPrefix)eu.intentful`, i.e. `<TeamID>.eu.intentful`).
   Assign it to all three App IDs — it's the app↔sysext IPC channel.
 
 ### D. Xcode capabilities on the targets (Signing & Capabilities → + Capability)
@@ -144,17 +144,17 @@ ditto "Intentful.xcarchive/Products/Applications/Intentful.app" "Intentful.app"
 
 # 2. embed the Developer ID provisioning profiles (app + each sysext)
 cp Intentful_DevID.provisionprofile  "Intentful.app/Contents/embedded.provisionprofile"
-cp Filter_DevID.provisionprofile     "Intentful.app/Contents/Library/SystemExtensions/com.intentful.filter.systemextension/Contents/embedded.provisionprofile"
-cp DNSProxy_DevID.provisionprofile   "Intentful.app/Contents/Library/SystemExtensions/com.intentful.dnsproxy.systemextension/Contents/embedded.provisionprofile"
+cp Filter_DevID.provisionprofile     "Intentful.app/Contents/Library/SystemExtensions/eu.intentful.filter.systemextension/Contents/embedded.provisionprofile"
+cp DNSProxy_DevID.provisionprofile   "Intentful.app/Contents/Library/SystemExtensions/eu.intentful.dnsproxy.systemextension/Contents/embedded.provisionprofile"
 
 # 3. re-sign INSIDE-OUT (sysexts first, then any frameworks/helpers, then the app),
 #    hardened runtime (-o runtime) + --timestamp + the -systemextension entitlements
 codesign -s "Developer ID Application" -f --timestamp -o runtime \
   --entitlements DNSProxyExtension.entitlements \
-  "Intentful.app/Contents/Library/SystemExtensions/com.intentful.dnsproxy.systemextension"
+  "Intentful.app/Contents/Library/SystemExtensions/eu.intentful.dnsproxy.systemextension"
 codesign -s "Developer ID Application" -f --timestamp -o runtime \
   --entitlements FilterExtension.entitlements \
-  "Intentful.app/Contents/Library/SystemExtensions/com.intentful.filter.systemextension"
+  "Intentful.app/Contents/Library/SystemExtensions/eu.intentful.filter.systemextension"
 codesign -s "Developer ID Application" -f --timestamp -o runtime \
   --entitlements App.entitlements "Intentful.app"
 

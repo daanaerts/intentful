@@ -169,7 +169,7 @@ struct MatchingTests {
         settings.enforcementIntensity = .hard   // the dead field — decide() must ignore it
         let engine = SessionEngine(persisted: PersistedState(settings: settings), clock: clock)
         engine.setIntent("write the Q3 memo for 45m")
-        #expect(engine.decide(Target(type: .site, name: "youtube.com")) == .wait(settings.frictionDelay))  // gray, not walled
+        #expect(engine.decide(Target(type: .site, name: "youtube.com")) == .wait(SessionEngine.oneBreath))  // gray, not walled — fixed breath
         #expect(engine.decide(Target(type: .site, name: "github.com")) == .open)                            // the lane still opens
     }
 
@@ -915,5 +915,89 @@ struct AlignmentWireTests {
         #expect(!name.contains("/"))            // no separator survives → never routed into a subdir
         #expect(MCPFiles.write(sess, to: name, base: base))
         #expect(MCPFiles.names(withPrefix: MCPFiles.sessionPrefix, base: base) == [name])   // landed directly in mcp/
+    }
+}
+
+// MARK: - MCP-GATE Phase 3: the on-device alignment judge (pure gate + replay log)
+
+@Suite("alignment judge (mcp-gate)")
+struct AlignmentJudgeTests {
+    func makeEngine(at t: TimeInterval = 1_750_000_000) -> (SessionEngine, ManualClock) {
+        let clock = ManualClock(Date(timeIntervalSince1970: t))
+        return (SessionEngine(persisted: .initial, clock: clock, parser: RuleBasedIntentParser()), clock)
+    }
+
+    @Test("stage-1 gate: clearly-aligned aligns, clearly-off diverges, the band escalates")
+    func stageOneGate() {
+        #expect(stageOneVerdict(similarity: 0.80) == .aligned)
+        #expect(stageOneVerdict(similarity: 0.20) == .divergent)
+        #expect(stageOneVerdict(similarity: 0.42) == nil)        // borderline → escalate to the model
+    }
+
+    @Test("stage-1 cut points are inclusive at the thresholds")
+    func stageOneBoundaries() {
+        let t = AlignmentThresholds.default        // 0.55 / 0.30
+        #expect(stageOneVerdict(similarity: 0.55, thresholds: t) == .aligned)
+        #expect(stageOneVerdict(similarity: 0.54, thresholds: t) == nil)
+        #expect(stageOneVerdict(similarity: 0.30, thresholds: t) == .divergent)
+        #expect(stageOneVerdict(similarity: 0.31, thresholds: t) == nil)
+    }
+
+    @Test("logAlignment rides the snapshot and rolls at the cap")
+    func logAlignmentRollsAndSnapshots() {
+        let (engine, _) = makeEngine()
+        for n in 0..<8 {
+            engine.logAlignment(intentSummary: "ship v1", taskSummary: "task \(n)",
+                                result: AlignmentResult(verdict: .divergent, confidence: 0.7, source: .embedding, similarity: 0.2),
+                                max: 5)
+        }
+        #expect(engine.alignmentLog.count == 5)
+        #expect(engine.alignmentLog.first?.taskSummary == "task 3")   // oldest three dropped
+        #expect(engine.snapshot().alignmentLog.count == 5)            // rides the snapshot
+    }
+
+    @Test("recordAlignmentChoice stamps the entry for THIS callId, never the last or a stranger (M1)")
+    func recordChoice() {
+        let (engine, _) = makeEngine()
+        engine.logAlignment(callId: "A", intentSummary: "ship v1", taskSummary: "survey idea",
+                            result: AlignmentResult(verdict: .divergent, confidence: 0.7, source: .model, similarity: 0.4))
+        // a LATER, aligned (never-forked) judgement arrives before the user answers fork A
+        engine.logAlignment(callId: "B", intentSummary: "ship v1", taskSummary: "aligned task",
+                            result: AlignmentResult(verdict: .aligned, confidence: 0.8, source: .embedding, similarity: 0.8))
+        // resolving fork A labels A — NOT the most-recent entry B (the bug M1 fixed)
+        engine.recordAlignmentChoice(.later, forCallId: "A")
+        #expect(engine.alignmentLog.first(where: { $0.callId == "A" })?.choice == .later)
+        #expect(engine.alignmentLog.first(where: { $0.callId == "B" })?.choice == AlignmentChoice.none)
+        // a second choice can't overwrite a labelled entry
+        engine.recordAlignmentChoice(.now, forCallId: "A")
+        #expect(engine.alignmentLog.first(where: { $0.callId == "A" })?.choice == .later)
+        // an unknown / empty callId (e.g. the debug fork) is a no-op — never mislabels
+        engine.recordAlignmentChoice(.now, forCallId: "Z")
+        engine.recordAlignmentChoice(.now, forCallId: "")
+        #expect(engine.alignmentLog.first(where: { $0.callId == "B" })?.choice == AlignmentChoice.none)
+    }
+
+    @Test("AlignmentLogEntry tolerates a partial record + unknown enum rawValues")
+    func tolerantDecode() throws {
+        let json = #"{"taskSummary":"x","source":"futureStage","verdict":"meh","choice":"maybe"}"#
+        let e = try JSONDecoder().decode(AlignmentLogEntry.self, from: Data(json.utf8))
+        #expect(e.taskSummary == "x")
+        #expect(e.source == .fallbackOpen)   // unknown → safe default
+        #expect(e.verdict == .aligned)       // unknown → safe default (fail-open bias)
+        #expect(e.choice == .none)           // unknown → safe default
+        #expect(e.similarity == nil)
+    }
+
+    @Test("a state file written before alignmentLog existed loads with an empty log")
+    func tolerantTopLevel() throws {
+        let (engine, _) = makeEngine()
+        engine.logAlignment(intentSummary: "ship v1", taskSummary: "x",
+                            result: AlignmentResult(verdict: .aligned, confidence: 0.9, source: .embedding, similarity: 0.8))
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
+        var dict = try JSONSerialization.jsonObject(with: try enc.encode(engine.snapshot())) as! [String: Any]
+        dict.removeValue(forKey: "alignmentLog")
+        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+        let back = try dec.decode(PersistedState.self, from: try JSONSerialization.data(withJSONObject: dict))
+        #expect(back.alignmentLog.isEmpty)
     }
 }

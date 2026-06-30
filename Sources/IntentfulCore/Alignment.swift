@@ -77,3 +77,77 @@ public func cosineSimilarity(_ a: [Double], _ b: [Double]) -> Double {
     guard na > 0, nb > 0 else { return 0 }
     return dot / (na.squareRoot() * nb.squareRoot())
 }
+
+// MARK: - The Stage-1 pre-gate thresholds (pure → testable; tuned on real data)
+
+/// The two cosine cut points for the Stage-1 embedding pre-gate. Starting values are
+/// honest first guesses (the ADR-0010 τ=0.6 precedent); the `alignmentLog` + the eval
+/// harness tune them on real `now`/`later` ground truth. The band BETWEEN them escalates
+/// to the model — kept generous so the cheap stage only decides the easy, confident cases.
+public struct AlignmentThresholds: Sendable, Equatable {
+    public var aligned: Double   // sim ≥ this → clearly on-topic
+    public var drift: Double     // sim ≤ this → clearly off-topic
+    public init(aligned: Double = 0.55, drift: Double = 0.30) {
+        self.aligned = aligned
+        self.drift = drift
+    }
+    public static let `default` = AlignmentThresholds()
+}
+
+/// Classify a Stage-1 cosine similarity, or return nil to ESCALATE to the model
+/// (the borderline band). Pure — no embedder, no model — so the gate logic is unit
+/// tested directly while the embedding itself stays in the actor.
+public func stageOneVerdict(similarity: Double,
+                            thresholds: AlignmentThresholds = .default) -> AlignmentVerdict? {
+    if similarity >= thresholds.aligned { return .aligned }
+    if similarity <= thresholds.drift { return .divergent }
+    return nil
+}
+
+// MARK: - The private alignment replay log (Phase 3)
+
+/// One judged `check_alignment`, recorded on-device for tuning the thresholds on real
+/// data — the user's `now`/`later` choice is free ground truth. Same never-transmitted
+/// tier as `SessionLogEntry.rawUtterance`: the intent + task text live here only to make
+/// the falsifiers measurable; nothing is ever sent. Tolerant-decode like the rest of the store.
+public enum AlignmentChoice: String, Codable, Sendable, Equatable {
+    case now            // the human proceeded (or ignored the fork — same thing)
+    case later          // the human kept it
+    case none           // no fork was raised (aligned / no session) — no choice to record
+}
+
+public struct AlignmentLogEntry: Codable, Equatable, Sendable {
+    public var when: Date
+    public var callId: String          // the check_alignment id — so now/later lands on THIS entry, not `.last` (M1)
+    public var intentSummary: String   // the active intent it was judged against (on-device only)
+    public var taskSummary: String     // what Claude said it was about to do
+    public var similarity: Double?     // the Stage-1 cosine (nil when skipped)
+    public var source: AlignmentSource
+    public var verdict: AlignmentVerdict
+    public var confidence: Double
+    public var choice: AlignmentChoice // the ground-truth label, when a fork was shown
+
+    public init(when: Date, callId: String = "", intentSummary: String, taskSummary: String, similarity: Double?,
+                source: AlignmentSource, verdict: AlignmentVerdict, confidence: Double,
+                choice: AlignmentChoice = .none) {
+        self.when = when; self.callId = callId; self.intentSummary = intentSummary; self.taskSummary = taskSummary
+        self.similarity = similarity; self.source = source; self.verdict = verdict
+        self.confidence = confidence; self.choice = choice
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case when, callId, intentSummary, taskSummary, similarity, source, verdict, confidence, choice
+    }
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        when = try c.decodeIfPresent(Date.self, forKey: .when) ?? Date(timeIntervalSince1970: 0)
+        callId = try c.decodeIfPresent(String.self, forKey: .callId) ?? ""
+        intentSummary = try c.decodeIfPresent(String.self, forKey: .intentSummary) ?? ""
+        taskSummary = try c.decodeIfPresent(String.self, forKey: .taskSummary) ?? ""
+        similarity = try c.decodeIfPresent(Double.self, forKey: .similarity)
+        source = (try? c.decode(AlignmentSource.self, forKey: .source)) ?? .fallbackOpen
+        verdict = (try? c.decode(AlignmentVerdict.self, forKey: .verdict)) ?? .aligned
+        confidence = try c.decodeIfPresent(Double.self, forKey: .confidence) ?? 0
+        choice = (try? c.decode(AlignmentChoice.self, forKey: .choice)) ?? .none
+    }
+}

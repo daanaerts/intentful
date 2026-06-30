@@ -62,9 +62,11 @@ func effectiveLane() -> [String: Any] {
     let heartbeat = (raw["heartbeat"] as? Double) ?? 0
     let fresh = (Date().timeIntervalSince1970 - heartbeat) < ttl
     return [
-        "focusing": focusing && fresh,   // TTL self-expiry — fail-OPEN (unblock) when stale
-        "block": raw["block"] ?? [],
-        "walls": raw["walls"] ?? [],     // ADR-0017 zone: which blocked hosts are the wall vs the gray one-breath
+        "focusing": focusing && fresh,   // honest session state (drives the block-page re-anchor)
+        // Block-list walls are ALWAYS-ON (ADR-0019): gated by freshness, NOT by `focusing` — they
+        // hold idle too. A dead app (stale heartbeat) still empties them → fail-OPEN (never-stuck).
+        "block": fresh ? (raw["block"] ?? []) : [],
+        "walls": fresh ? (raw["walls"] ?? []) : [],
         "authAllow": raw["authAllow"] ?? [],
         "intent": raw["intent"] ?? "",
     ]

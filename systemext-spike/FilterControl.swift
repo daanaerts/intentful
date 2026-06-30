@@ -9,8 +9,8 @@ import NetworkExtension
 import SystemExtensions
 
 enum FilterControl {
-    static let filterExtID = "com.intentful.filter"
-    static let dnsExtID    = "com.intentful.dnsproxy"
+    static let filterExtID = "eu.intentful.filter"
+    static let dnsExtID    = "eu.intentful.dnsproxy"
 
     // MARK: - install / deactivate (deactivate = the macOS-26 "Deletion Impossible" workaround)
     static func install(_ id: String, delegate: OSSystemExtensionRequestDelegate) {

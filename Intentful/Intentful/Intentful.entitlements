@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Container app (eu.intentful.app). UNSANDBOXED (Developer-ID) — intentful closes other
+     apps, runs the activation watcher, and will host the E2 system extension, none of which
+     work under the sandbox. So set ENABLE_APP_SANDBOX = NO on this target and DO NOT add the
+     app-sandbox key here. The app group is the app<->Safari-appex (+ E2 sysext) IPC channel;
+     it must equal LaneFile.appGroup. At Phase 2, merge in systemext-spike/App.entitlements'
+     NE + system-extension.install keys. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.application-groups</key>
+    <array>
+        <string>A3WF756PG4.eu.intentful</string>
+    </array>
+</dict>
+</plist>

@@ -1,12 +1,12 @@
 // intentful — MV3 service worker (Phase E1 friction layer).
 //
 // Holds a PERSISTENT Native Messaging port to the macOS app (the single brain, via
-// com.intentful.bridge). The bridge pushes the lane on connect and whenever it changes, so
+// eu.intentful.bridge). The bridge pushes the lane on connect and whenever it changes, so
 // the browser updates live — start/end a session and blocking follows instantly. Falls back to
 // a hardcoded dev armed set when the bridge/app isn't reachable. Blocking uses
 // declarativeNetRequest SESSION rules: atomic, next-navigation, auto-purged on browser restart.
 
-const NATIVE_HOST = "com.intentful.bridge";
+const NATIVE_HOST = "eu.intentful.bridge";
 
 // Fallback dev guard (ADR-0003) — used ONLY when the bridge/app isn't reachable.
 const FALLBACK = {
@@ -65,8 +65,17 @@ async function applySessionAllows() {
 }
 
 let lastActive = false;
+let lastLane = null;   // most recent lane applied (Safari content-script can ask for it)
 async function applyLane(lane) {
-  const active = !!(lane && lane.focusing && lane.block && lane.block.length);
+  lastLane = lane;
+  // Cache for the Safari content-script enforcer: it reads this from storage at document_start
+  // (reliable, no worker-wakeup race) instead of doing a live round-trip. `ts` lets the content
+  // script fail open if the cache goes stale (the app died and stopped refreshing) — never-stuck.
+  try { chrome.storage.local.set({ laneCache: { lane, ts: Date.now() } }); } catch (_) {}
+  // Always-on block list (ADR-0019): block whenever the lane carries gated hosts — the user's
+  // block-list walls, held regardless of an active session. The bridge sends them only while the
+  // app's heartbeat is fresh (stale → empty → unblock), so the never-stuck guarantee is preserved.
+  const active = !!(lane && lane.block && lane.block.length);
   // A session boundary (start or end) clears last session's "open anyway" exceptions.
   if (active !== lastActive) {
     sessionAllowed.clear(); await applySessionAllows(); lastActive = active;
@@ -115,27 +124,101 @@ async function useFallback() {
   await applyLane({ ...FALLBACK, focusing });
 }
 
-connect(); // on service-worker load
-chrome.runtime.onStartup.addListener(connect);
-chrome.runtime.onInstalled.addListener(connect);
+// --- Safari transport (poll, not push) ---
+// Safari Web Extensions have no `connectNative` and no persistent host port: the lane is read
+// on demand from the SafariWebExtensionHandler via `sendNativeMessage` (which reads the same
+// app-group lane.json the bridge does). We poll — on navigation for snappiness, plus an alarm
+// backstop — instead of receiving live pushes. Chrome is unaffected (it never takes this path).
+// Detect Safari by user agent — NOT by `connectNative`, because Safari may *define* that
+// function (non-functional) and send us down the wrong path. Safari's UA has "Safari" but not
+// "Chrome"/"Chromium"/"Edg". Only real Chromium with a working connectNative takes the push path.
+const ua = (typeof navigator !== "undefined" && navigator.userAgent) || "";
+const isSafari = /safari/i.test(ua) && !/chrome|chromium|edg|android/i.test(ua);
+const hasConnectNative = !isSafari && typeof chrome?.runtime?.connectNative === "function";
+const nativeApi = (typeof browser !== "undefined") ? browser : chrome;
+const SAFARI_APP_ID = "eu.intentful.app"; // ignored by Safari, required by the signature
+
+async function pollSafari() {
+  // Safari's sendNativeMessage signature has varied — try (appId, message) then (message).
+  const ask = async () => {
+    try { return await nativeApi.runtime.sendNativeMessage(SAFARI_APP_ID, { type: "getLane" }); }
+    catch (_) { return await nativeApi.runtime.sendNativeMessage({ type: "getLane" }); }
+  };
+  try {
+    const resp = await ask();
+    if (resp && resp.type === "lane") await applyLane(resp.lane);
+  } catch (_) { /* handler not reachable → leave last lane; alarm/next nav retries */ }
+}
+
+function startSafariPolling() {
+  pollSafari();                                          // immediately on load
+  try {
+    chrome.alarms.create("intentful-poll", { periodInMinutes: 0.5 }); // backstop heartbeat
+    chrome.alarms.onAlarm.addListener((a) => { if (a.name === "intentful-poll") pollSafari(); });
+  } catch (e) { console.log("[intentful] alarms unavailable:", e && e.message); }
+  // Re-read right when the user navigates — that's the moment blocking must be current.
+  try {
+    chrome.tabs.onUpdated.addListener((_id, info) => { if (info.status === "loading") pollSafari(); });
+  } catch (e) { console.log("[intentful] tabs.onUpdated unavailable:", e && e.message); }
+}
+
+if (hasConnectNative) {
+  connect(); // Chrome: persistent push port — on service-worker load
+  chrome.runtime.onStartup.addListener(connect);
+  chrome.runtime.onInstalled.addListener(connect);
+} else {
+  startSafariPolling(); // Safari: on-demand poll
+  chrome.runtime.onStartup.addListener(pollSafari);
+  chrome.runtime.onInstalled.addListener(pollSafari);
+}
 
 // "open anyway" from the block page → allow that host for the rest of the session (the science
 // release valve — escapable friction beats a wall). TODO(engine): route through the app so the
 // real lane owns the exception (the 🎟️ "get out of jail free" card).
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg && msg.type === "allowOnce" && msg.host) {
-    sessionAllowed.add(msg.host);
-    applySessionAllows().then(() => sendResponse({ ok: true }));
-    return true; // keep the channel open for the async response
-  }
-});
+// All top-level listener registrations are guarded: an undefined chrome.* API on one browser
+// must NOT throw and abort service-worker evaluation (which would silently disable everything).
+try {
+  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg && msg.type === "allowOnce" && msg.host) {
+      sessionAllowed.add(msg.host);
+      applySessionAllows().then(() => sendResponse({ ok: true }));
+      return true; // keep the channel open for the async response
+    }
+    // Safari enforcer asks us to navigate its tab to the warm block page — content scripts can't
+    // navigate to an extension URL, but chrome.tabs.update (privileged) can. _sender.tab.id is the
+    // page that hit the block. Needs only host permission for the tab (we have <all_urls>).
+    if (msg && msg.type === "navigateBlock" && _sender && _sender.tab && _sender.tab.id != null) {
+      const url = chrome.runtime.getURL("blocked.html")
+        + "?host=" + encodeURIComponent(msg.host || "")
+        + "&intent=" + encodeURIComponent(msg.intent || "")
+        + "&mode=" + (msg.mode || "breath");
+      try { chrome.tabs.update(_sender.tab.id, { url }); }
+      catch (e) { console.log("[intentful] tabs.update failed:", e && e.message); }
+      return false;
+    }
+    // Safari content-script lane fetch. Reply IMMEDIATELY from the in-memory lane (or, if the
+    // worker just cold-started and has none yet, do one native read), and kick an async refresh
+    // so the cache stays warm — never make the caller wait on a native round-trip (that was the
+    // ~2s redirect lag). lastLane survives as long as the worker lives; the storage cache + the
+    // app-group file survive worker termination.
+    if (msg && msg.type === "getLane") {
+      if (lastLane) { sendResponse({ ok: true, alive: true, lane: lastLane }); pollSafari(); return false; }
+      pollSafari().then(() => sendResponse({ ok: true, alive: true, lane: lastLane }));
+      return true; // async: cold worker, must read native once before replying
+    }
+  });
+} catch (e) { console.log("[intentful] onMessage unavailable:", e && e.message); }
 
-// Toolbar click: when connected, the app drives the session (nothing to toggle here);
-// standalone, toggle the local dev session on/off.
-chrome.action.onClicked.addListener(async () => {
-  if (port) return;
-  const { focusing = true } = await chrome.storage.local.get("focusing");
-  const next = !focusing;
-  await chrome.storage.local.set({ focusing: next });
-  await applyLane({ ...FALLBACK, focusing: next });
-});
+// Toolbar click: when the app drives us (Chrome port connected, or Safari handler present),
+// there's nothing to toggle — just refresh from the brain. Standalone Chrome with no bridge
+// falls through to toggling the local dev session on/off.
+try {
+  chrome.action.onClicked.addListener(async () => {
+    if (port) return;
+    if (!hasConnectNative) { pollSafari(); return; } // Safari: app owns the session; just re-read
+    const { focusing = true } = await chrome.storage.local.get("focusing");
+    const next = !focusing;
+    await chrome.storage.local.set({ focusing: next });
+    await applyLane({ ...FALLBACK, focusing: next });
+  });
+} catch (e) { console.log("[intentful] action.onClicked unavailable:", e && e.message); }

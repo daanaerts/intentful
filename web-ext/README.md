@@ -37,7 +37,7 @@ One unpacked codebase runs on every Chromium browser. Firefox (AMO) and Safari
 ## Connect it to the app (Native Messaging bridge)
 
 The extension asks the macOS app for the live lane over Native Messaging (host
-`com.intentful.bridge` — a thin Swift relay, `swift build --product intentful-bridge`).
+`eu.intentful.bridge` — a thin Swift relay, `swift build --product intentful-bridge`).
 Until it's registered the extension **falls back** to the hardcoded dev set, so loading it
 works either way.
 

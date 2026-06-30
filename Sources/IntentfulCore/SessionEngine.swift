@@ -21,6 +21,10 @@ public struct PersistedState: Codable, Equatable, Sendable {
     /// The MCP audit log (MCP-GATE Phase 0): one row per MCP exchange, verbatim, for the
     /// "what crossed" inspector. Additive, on-device, rolling-capped by the engine.
     public var mcpAudit: [MCPExchange]
+    /// The private alignment replay log (MCP-GATE Phase 3): one record per judged
+    /// `check_alignment`, with the user's now/later choice as ground truth for tuning τ.
+    /// Additive, on-device, never transmitted, rolling-capped.
+    public var alignmentLog: [AlignmentLogEntry]
 
     public init(version: Int = PersistedState.currentVersion,
                 settings: Settings = .default,
@@ -28,7 +32,8 @@ public struct PersistedState: Codable, Equatable, Sendable {
                 log: [CompletedSession] = [],
                 sessionLog: [SessionLogEntry] = [],
                 keptIdeas: [KeptIdea] = [],
-                mcpAudit: [MCPExchange] = []) {
+                mcpAudit: [MCPExchange] = [],
+                alignmentLog: [AlignmentLogEntry] = []) {
         self.version = version
         self.settings = settings
         self.session = session
@@ -36,6 +41,7 @@ public struct PersistedState: Codable, Equatable, Sendable {
         self.sessionLog = sessionLog
         self.keptIdeas = keptIdeas
         self.mcpAudit = mcpAudit
+        self.alignmentLog = alignmentLog
     }
 
     public static let initial = PersistedState()
@@ -45,7 +51,7 @@ public struct PersistedState: Codable, Equatable, Sendable {
     // *malformed* field still throws — caught by StateStore, which backs up the
     // file rather than discarding it.
     private enum CodingKeys: String, CodingKey {
-        case version, settings, session, log, sessionLog, keptIdeas, mcpAudit
+        case version, settings, session, log, sessionLog, keptIdeas, mcpAudit, alignmentLog
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -56,11 +62,16 @@ public struct PersistedState: Codable, Equatable, Sendable {
         self.sessionLog = try c.decodeIfPresent([SessionLogEntry].self, forKey: .sessionLog) ?? []
         self.keptIdeas = try c.decodeIfPresent([KeptIdea].self, forKey: .keptIdeas) ?? []
         self.mcpAudit = try c.decodeIfPresent([MCPExchange].self, forKey: .mcpAudit) ?? []
+        self.alignmentLog = try c.decodeIfPresent([AlignmentLogEntry].self, forKey: .alignmentLog) ?? []
     }
 }
 
 /// The headless brain. No UI, no system APIs — pure, deterministic, testable.
 public final class SessionEngine {
+    /// The one-breath gray pause (ADR-0017): a FIXED ~8s, never a user-tuned dial.
+    /// Canonical here so a stale stored `settings.frictionDelay` can't drift it.
+    public static let oneBreath: TimeInterval = 8
+
     public private(set) var session: SessionState
     public var settings: Settings
     public private(set) var log: [CompletedSession]
@@ -71,6 +82,9 @@ public final class SessionEngine {
     public private(set) var keptIdeas: [KeptIdea]
     /// The MCP audit log (MCP-GATE Phase 0). Append-only via `logMCPExchange` (rolling-capped).
     public private(set) var mcpAudit: [MCPExchange]
+    /// The private alignment replay log (MCP-GATE Phase 3). Append-only via `logAlignment`
+    /// (rolling-capped); `recordAlignmentChoice` stamps the user's now/later ground truth.
+    public private(set) var alignmentLog: [AlignmentLogEntry]
 
     private let clock: Clock
     private let parser: IntentParser
@@ -84,13 +98,14 @@ public final class SessionEngine {
         self.sessionLog = persisted.sessionLog
         self.keptIdeas = persisted.keptIdeas
         self.mcpAudit = persisted.mcpAudit
+        self.alignmentLog = persisted.alignmentLog
         self.clock = clock
         self.parser = parser
     }
 
     public func snapshot() -> PersistedState {
         PersistedState(settings: settings, session: session, log: log, sessionLog: sessionLog,
-                       keptIdeas: keptIdeas, mcpAudit: mcpAudit)
+                       keptIdeas: keptIdeas, mcpAudit: mcpAudit, alignmentLog: alignmentLog)
     }
 
     /// Record one shaped session start in the private replay log (Rung 4). Stamps
@@ -179,8 +194,9 @@ public final class SessionEngine {
         // The open lane.
         if TargetMatcher.matches(target, anyOf: settings.safelist) { return .open }
         if let plan = session.plan, TargetMatcher.matches(target, anyOf: plan.openFreely) { return .open }
-        // Off-lane, but not blocked: one breath, then it opens on its own.
-        return .wait(settings.frictionDelay)
+        // Off-lane, but not blocked: one breath (fixed ~8s, not the legacy stored
+        // frictionDelay), then it opens on its own.
+        return .wait(Self.oneBreath)
     }
 
     public func recordDetour() {
@@ -405,6 +421,28 @@ public final class SessionEngine {
         mcpAudit.append(MCPExchange(when: clock.now, tool: tool, inbound: inbound,
                                     outbound: outbound, privacy: privacy, crossedIntent: crossedIntent))
         if mcpAudit.count > max { mcpAudit.removeFirst(mcpAudit.count - max) }
+    }
+
+    /// Record one judged `check_alignment` in the private replay log (MCP-GATE Phase 3),
+    /// rolling-capped. `intentSummary`/`taskSummary` live here only on-device (never sent)
+    /// to make the τ-tuning falsifiers measurable.
+    public func logAlignment(callId: String = "", intentSummary: String, taskSummary: String,
+                             result: AlignmentResult, max: Int = 500) {
+        alignmentLog.append(AlignmentLogEntry(
+            when: clock.now, callId: callId, intentSummary: intentSummary, taskSummary: taskSummary,
+            similarity: result.similarity, source: result.source, verdict: result.verdict,
+            confidence: result.confidence))
+        if alignmentLog.count > max { alignmentLog.removeFirst(alignmentLog.count - max) }
+    }
+
+    /// Stamp the user's now/later choice onto the entry for THIS `callId` — the free
+    /// ground-truth label for tuning τ. Targeting by callId (not `.last`) keeps interleaved
+    /// judgements and aligned (never-forked) entries from being mislabelled (MCP-GATE M1).
+    /// No-ops for an empty/unknown callId (e.g. the debug fork, which has no judgement).
+    public func recordAlignmentChoice(_ choice: AlignmentChoice, forCallId callId: String) {
+        guard !callId.isEmpty,
+              let i = alignmentLog.lastIndex(where: { $0.callId == callId && $0.choice == .none }) else { return }
+        alignmentLog[i].choice = choice
     }
 
     // MARK: - Internals

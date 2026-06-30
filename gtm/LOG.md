@@ -26,3 +26,9 @@ Format:
 - **decided:** run a 6-week beta-validation sprint with a pre-committed scale-or-kill scorecard; qualitative-first (interviews, not surveys); no paid, no Product Hunt, no community server yet.
 - **changed:** created STRATEGY.md (6-week arc + scorecard), BOARD.md (week 1 focus), this log.
 - **next:** first real check-in — confirm beta is shipped to testers and the founder is still dogfooding (Freedom uninstalled?).
+
+## 2026-06-30 · decision — "is a website premature?"
+- **happened:** Daan asked whether building a website now is premature.
+- **decided:** No — a landing page + email capture is explicitly the week-1 owned asset (STRATEGY §5), correctly-timed. Three guardrails: (1) ONE page only — headline + core-loop story + demo slot + email field, no nav/pricing/blog; (2) email capture is the actual point, the page can be ugly; (3) it does NOT precede shipping the beta to a real tester — a site with no product/users behind it is the comfortable-building avoidance trap. Today's one thing forks on whether the beta is in a tester's hands yet.
+- **changed:** none (reaffirms STRATEGY §5 + BOARD week-1).
+- **next:** confirm beta-shipped status; offered to draft landing copy in product voice.

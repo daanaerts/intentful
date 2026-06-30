@@ -1,5 +1,27 @@
 {
   "enabledPlugins": {
     "swift-lsp@claude-plugins-official": true
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR/.build/debug/intentful\" session-hook"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR/.build/debug/intentful\" prompt-hook"
+          }
+        ]
+      }
+    ]
   }
 }
