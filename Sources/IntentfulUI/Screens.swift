@@ -237,12 +237,7 @@ struct SessionTile: View {
         if target.type == .app {
             AppIcon(target: target)
         } else {
-            ZStack {
-                Theme.tile
-                Image(systemName: "globe")
-                    .font(.system(size: 25, weight: .regular))
-                    .foregroundStyle(Theme.ink2)
-            }
+            SiteTileIcon(host: target.name)
         }
     }
 }

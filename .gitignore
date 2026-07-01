@@ -7,6 +7,7 @@ DerivedData/
 
 # Build artifact — regenerate with ./bundle-app.sh
 Intentful.app/
+IntentfulDev.app/
 
 # Local Claude Code overrides
 .claude/settings.local.json

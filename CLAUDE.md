@@ -37,7 +37,8 @@ or change an architectural decision, record it in `DECISIONS.md`.
 `swift test` (core) · `swift run intentful-snapshot <dir>` then Read the PNGs (UI headlessly) · `swift run intentful-llm` (parser) · `swift run intentful` (engine CLI). Toolchain: Swift 6.2 / Xcode 26 / Apple Silicon / macOS 26.
 
 **Running the GUI — use the bundle, not the raw exec.** The raw `swift run IntentfulApp` exec has a **nil bundle id**, which breaks the activation watcher's "don't hide myself" self-filter (`Enforcement.swift`) — so enforcement misbehaves. Always test via the real bundle:
-`pkill -f "MacOS/Intentful"; ./bundle-app.sh && open Intentful.app`
+`pkill -f "MacOS/IntentfulDev"; ./bundle-app.sh && open IntentfulDev.app`
+(the SwiftPM dev build is now **IntentfulDev.app** / `eu.intentful.app.dev` — deliberately named apart from the signed Xcode **Intentful.app** / `eu.intentful.app` so the two are unmistakable in Finder · Dock · ⌘-Tab · menu bar.)
 Run **exactly one** instance: a stray `swift run` exec ("black icon · exec" in the Dock) **plus** the bundle (real logo) = two menu-bar items and you'll test the wrong/stale one. `open` launches detached (no background-task babysitting; the bundle's exec is named `Intentful`, the raw one `IntentfulApp`).
 
 ## Gating AI sessions (MCP-GATE — dogfood)

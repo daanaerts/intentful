@@ -448,8 +448,7 @@ struct InlineToolChip: View {
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous))
         } else {
             HStack(spacing: 8) {
-                Image(systemName: "globe")
-                    .font(.system(size: 12)).foregroundStyle(Theme.ink2)
+                SiteGlyph(host: target.name, size: 12)
                     .frame(width: 22, height: 22)
                     .background(Theme.tile, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 Text(target.name).font(Theme.ui2(12.5, .semibold)).foregroundStyle(Theme.ink2)
@@ -519,7 +518,7 @@ struct OmniRow: View {
                     AppIcon(target: target).frame(width: 22, height: 22)
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 } else {
-                    Image(systemName: "globe").font(.system(size: 12)).foregroundStyle(Theme.ink2)
+                    SiteGlyph(host: target.name, size: 12)
                         .frame(width: 22, height: 22)
                         .background(Theme.tile, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }

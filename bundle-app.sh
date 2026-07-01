@@ -9,7 +9,11 @@
 set -euo pipefail
 
 CONFIG="${1:-debug}"          # debug | release
-APP_NAME="Intentful"
+# Named "IntentfulDev" (not "Intentful") so this dev build is unmistakable next to the signed
+# Xcode build (Intentful.app / eu.intentful.app): distinct .app filename in Finder, distinct
+# name in the Dock / ⌘-Tab / menu bar, distinct CFBundleName. They already differ by bundle id
+# (.dev) and appex (none here); this makes the difference visible, not just internal.
+APP_NAME="IntentfulDev"
 # A DISTINCT bundle id from the signed Xcode build (eu.intentful.app). They must differ:
 # both apps otherwise claim eu.intentful.app, and LaunchServices/Safari then resolve the Safari
 # Web Extension to whichever copy registered last — and this ad-hoc build has no appex, which
@@ -44,7 +48,7 @@ cat > "$OUT/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>            <string>$APP_NAME</string>
-    <key>CFBundleDisplayName</key>     <string>Intentful (dev)</string>
+    <key>CFBundleDisplayName</key>     <string>IntentfulDev</string>
     <key>CFBundleIdentifier</key>      <string>$BUNDLE_ID</string>
     <key>CFBundleExecutable</key>      <string>$APP_NAME</string>
     <key>CFBundleIconFile</key>        <string>AppIcon</string>

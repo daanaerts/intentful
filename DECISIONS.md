@@ -235,6 +235,14 @@ compliant: shaping grid, lane tiles, block toast, dev guard, clear-space, debug.
 bypassed overlay card (`Friction.swift`) refers to the app in prose; add the icon if
 it's ever revived.
 
+**Amendment (2026-06-30, ADR-0020).** "Sites (no reliable favicon) → globe" is relaxed:
+sites now show their **real favicon when one resolves**, falling back to the globe
+otherwise. The globe is no longer the canonical site mark — it's the *pending/unknown*
+state. Single source of truth: `AppIcon(target:)` routes `.site` to `SiteTileIcon`
+(the tile arm, e.g. the island wall/gray block + lane grids), and bespoke globe-wells
+use `SiteGlyph(host:size:)` (settings lists, inline chips, omni rows, dev guard) —
+both read `FaviconStore`. See ADR-0020 for the fetch/privacy model.
+
 ---
 
 ## ADR-0006 — Warm, not coddling: no "i've got you" caretaker signaling _(2026-06-28, accepted)_
@@ -1233,3 +1241,48 @@ fallback set, which is why it differed from Safari). **Safari parity** still pen
 carries its own copy of `manifest.json` + the bridge, so it needs the same `host_permissions`
 broadening + an Xcode rebuild.
 
+
+---
+
+## ADR-0020 — Site favicons: fetched directly + ephemerally, never via an aggregator _(2026-06-30, accepted; amends ADR-0005, softens the "100% on-device" identity within ADR-0001's spirit)_
+
+**Context.** Sites were always the globe glyph (ADR-0005) — no per-site recognition,
+which matters most for ADHD glance-parsing. The ask: show real favicons in the
+block list / safelist and everywhere a site is depicted. But favicons require
+network egress, and the **block list is the user's most sensitive list** (it can
+reveal what someone struggles with) — so *how* we fetch is the whole decision.
+
+**Decision.** Fetch each site's favicon **directly from that site**, never via a
+third-party favicon aggregator (Google `s2/favicons`, DuckDuckGo `icons.duckduckgo`).
+An aggregator would hand the user's entire block/safe list to one company in one
+place — the worst outcome for the sensitive list. Direct fetch, with guards:
+- **ephemeral `URLSession`** — no cookies, no history, no shared URL cache — so a
+  favicon GET can't be correlated to the user's browsing identity;
+- **on-disk cache** (`Caches/eu.intentful/favicons/`) — each host fetched at most
+  once, then served locally;
+- **best-effort + async** — globe until/unless an icon resolves; offline / 404 /
+  non-image / SVG-only just stays the globe. In-memory negative cache per launch.
+- fetch order: conventional `/favicon.ico` first (cheap, usually present), then
+  parse the homepage `<link rel="…icon…">` (catches higher-res `apple-touch-icon`);
+  http icon URLs are upgraded to https (ATS blocks plain-http loads anyway).
+
+**Why this over the alternatives.** Two were rejected: (a) **aggregator** — simplest +
+best coverage but leaks the whole list to a third party; (b) **read browser favicon
+caches on disk** — truly zero-network but fragile (per-browser DB formats, profile
+paths, permissions) and only covers already-visited sites. Direct-ephemeral keeps it
+Apple-first-party (no new dep, honors ADR-0001), never reveals the list as a *set* to
+anyone, and the only cost is a single direct GET per listed domain. The strict
+"100% on-device" claim is softened to "on-device for everything that matters; favicons
+are a direct, cookieless, cache-once fetch" — a deliberate, bounded trade for
+recognizability. Founder chose this fork explicitly over keeping the globe.
+
+**Consequences / status (SHIPPED 2026-06-30).** New `Sources/IntentfulUI/Favicons.swift`:
+`FaviconStore` (`@MainActor ObservableObject`, `cached(_:)` pure read + `prefetch(_:)`
+driven from each view's `.task`), `SiteTileIcon` (fill-the-frame tile arm) and
+`SiteGlyph(host:size:tint:)` (fixed-size glyph for bespoke wells). `AppIcon` routes
+`.site` → `SiteTileIcon`, so the island wall/gray block + lane grids get favicons free;
+settings lists, inline chips, omni rows, and the dev guard swap their hand-rolled globe
+for `SiteGlyph`. Verified live: youtube.com (`/favicon.ico`), slither.io (HTML-parse →
+png, http→https), slither.com (no DNS → globe). **Not done:** snapshot harness renders a
+single frame so it shows globes (async fetch hasn't landed) — not a regression; iOS port
+will need the same store.

@@ -268,7 +268,7 @@ struct SettingsListCell: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.tile)
                     .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.line2))
-                Image(systemName: "globe").font(.system(size: 24, weight: .regular)).foregroundStyle(Theme.ink2)
+                SiteGlyph(host: target.name, size: 24)
             }
         } else {
             AppIcon(target: target).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))

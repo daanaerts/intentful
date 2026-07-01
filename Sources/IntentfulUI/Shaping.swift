@@ -305,7 +305,9 @@ struct AppTile: View {
 struct AppIcon: View {
     let target: Target
     @ViewBuilder var body: some View {
-        if let image = AppCatalog.icon(for: target) {
+        if target.type == .site {
+            SiteTileIcon(host: target.name)   // favicon-or-globe well, sized by the parent frame
+        } else if let image = AppCatalog.icon(for: target) {
             Image(nsImage: image).resizable()
         } else {
             // Flat accent monogram fallback — no gradient, no purple (anti-slop, ADR-0013).

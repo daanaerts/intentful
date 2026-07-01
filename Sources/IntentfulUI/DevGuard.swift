@@ -102,7 +102,7 @@ public struct DevGuardView: View {
                      trailing: (String, () -> Void)) -> some View {
         HStack(spacing: 10) {
             if isSite {
-                Image(systemName: "globe").font(.system(size: 16)).foregroundStyle(Theme.muted).frame(width: 26)
+                SiteGlyph(host: name, size: 16, tint: Theme.muted).frame(width: 26)
             } else {
                 AppIcon(target: .app(bundleID: bundleID ?? "", name: name)).frame(width: 26, height: 26)
                     .clipShape(RoundedRectangle(cornerRadius: 7))
